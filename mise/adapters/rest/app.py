@@ -4595,7 +4595,14 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
 
       {f'<div class="flex flex-wrap gap-1.5 mt-3" id="recipe-chips">{chips}</div><p class="text-xs text-stone-400 mt-1.5">Tap a recipe to check it all off.</p>' if chips else ''}
 
-      <div id="shop-sections">{''.join(sections_html)}</div>
+      {f"""<div id="shop-filter" class="flex gap-1 mt-4 p-1 rounded-xl bg-stone-100 text-sm" role="group" aria-label="Show">
+        <button type="button" data-show="all" aria-pressed="true">All</button>
+        <button type="button" data-show="todo" aria-pressed="false">To get</button>
+        <button type="button" data-show="got" aria-pressed="false">Got</button>
+      </div>""" if total_items else ''}
+
+      <div id="shop-sections" data-show="all">{''.join(sections_html)}</div>
+      <div class="sf-empty card p-5 mt-5 text-center text-sm text-stone-500" data-for="got">Nothing ticked yet.</div>
 
       <section class="mt-8">
         <h3 class="serif text-xl font-medium tracking-tight mb-2">Add an item</h3>
@@ -4613,6 +4620,18 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
       </section>
 
       <style>
+        /* All / To get / Got: hides rows, keeps the aisle grouping. Pure CSS
+           so a tick under "To get" drops the row straight away. Never nest
+           :has() inside :has() — browsers drop the whole rule. */
+        #shop-filter button {{ flex: 1; padding: 6px 0; border-radius: 0.5rem; color: #57534e; font-weight: 500; }}
+        #shop-filter button[aria-pressed="true"] {{ background: #fff; color: #1c1917; box-shadow: 0 1px 2px rgba(0,0,0,0.08); }}
+        #shop-sections[data-show="todo"] .shop-row-wrap:has(.shop-check:checked),
+        #shop-sections[data-show="got"] .shop-row-wrap:not(:has(.shop-check:checked)),
+        #shop-sections[data-show="got"] .extras-row,
+        #shop-sections[data-show="todo"] .shop-section:not(:has(.shop-check:not(:checked), .extras-row)),
+        #shop-sections[data-show="got"] .shop-section:not(:has(.shop-check:checked)) {{ display: none; }}
+        .sf-empty {{ display: none; }}
+        #shop-sections[data-show="got"]:not(:has(.shop-check:checked)) ~ .sf-empty[data-for="got"] {{ display: block; }}
         /* Tap-to-convert qty cell. The dotted underline (only on
            tappable rows — non-convertible units stay plain spans)
            tells you the cell is interactive. Tap opens a dropdown of
@@ -4620,6 +4639,20 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
         .qty-wrap {{ position: relative; display: inline-block; }}
       </style>
       <script>
+        // All / To get / Got — remembered on this phone only.
+        (function() {{
+          const bar = document.getElementById('shop-filter');
+          const secs = document.getElementById('shop-sections');
+          if (!bar || !secs) return;
+          const set = v => {{
+            secs.dataset.show = v;
+            bar.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.show === v)));
+            try {{ localStorage.setItem('mise:shop-show', v); }} catch (e) {{}}
+          }};
+          bar.querySelectorAll('button').forEach(b => b.addEventListener('click', () => set(b.dataset.show)));
+          try {{ const v = localStorage.getItem('mise:shop-show'); if (v) set(v); }} catch (e) {{}}
+        }})();
+
         // "Reset" — wipe all check-offs for this week. Confirms first
         // (destructive-ish). The 3s sync poll will replicate this to
         // any other open device.

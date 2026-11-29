@@ -42,3 +42,11 @@ def test_time_chips_and_row_minutes(client, session):
     for m in (30, 45, 60):
         assert f"data-max='{m}'" in page
     assert "data-min='25'" in page
+
+
+def test_shop_has_show_filter(client, session):
+    _seed(session)
+    client.post("/app/extras", json={"name": "Lentils", "qty": "1", "category": "Pantry"})
+    page = client.get("/app/shop").text
+    for v in ("all", "todo", "got"):
+        assert f'data-show="{v}"' in page
