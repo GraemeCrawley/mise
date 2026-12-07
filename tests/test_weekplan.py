@@ -79,7 +79,7 @@ def test_plan_page_has_vote_and_prep_and_old_page_redirects(client, session, hou
     r.reviewed_at = datetime.now(); session.add(r); session.commit()
     page = client.get("/app/plan")
     assert page.status_code == 200
-    assert 'id="vote"' in page.text and 'id="prep"' in page.text and "Chili" in page.text
+    assert "id='vote'" in page.text and "id='prep'" in page.text and "Chili" in page.text
     assert "wk-cell" not in page.text  # the old grid is gone
     old = client.get("/app/plan/session", follow_redirects=False)
     assert old.status_code == 303 and old.headers["location"].endswith("/app/plan")

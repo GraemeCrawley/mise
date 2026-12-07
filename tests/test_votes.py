@@ -50,7 +50,7 @@ def test_tally_counts_phones(session, recipes):
 
 def test_vote_endpoint_uses_cookie_and_page_sets_it(client, session, recipes):
     page = client.get("/app/plan")
-    assert page.status_code == 200 and 'id="vt-open"' in page.text
+    assert page.status_code == 200 and "id='vt-open'" in page.text
     assert "mise_device" in page.cookies
     r = client.post("/plan/vote", json={"week": "2026-11-25", "recipe_id": recipes[1].id})
     assert r.status_code == 200 and r.json()["mine"] == [recipes[1].id]

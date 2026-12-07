@@ -2115,6 +2115,48 @@ def plan_session_page() -> RedirectResponse:
     return RedirectResponse(f"{PREFIX}/app/plan", status_code=303)
 
 
+# ---- Plan rows: every row on the Plan page (meals, vote, prep) is the same
+# white pill inside a cream .plan-day card: thumb · small label · body · trail.
+
+def _thumb(content: str, cls: str = "") -> str:
+    return f"<div class='shrink-0 w-10 h-10 rounded-lg {cls} flex items-center justify-center text-lg'>{content}</div>"
+
+
+def _thumb_add(symbol: str = "+") -> str:
+    return _thumb(symbol, "border-2 border-dashed border-amber-300 text-amber-700 font-medium drop-thumb")
+
+
+def _row_label(text: str) -> str:
+    if not text:
+        return ""
+    return (f"<span class='uppercase text-stone-400 font-semibold shrink-0' "
+            f"style='font-size:10px;letter-spacing:0.1em;width:4.25rem;white-space:nowrap;'>{_h(text)}</span>")
+
+
+def _row_prompt(text: str) -> str:
+    return f"<span class='text-amber-800 serif italic text-base font-medium'>{_h(text)}</span>"
+
+
+_CHEVRON = "<span class='text-amber-400 shrink-0 text-lg leading-none' aria-hidden='true'>›</span>"
+
+
+def _plan_row(thumb: str, label: str, body: str, *, tag: str = "div", cls: str = "",
+              attrs: str = "", trail: str | None = None) -> str:
+    if trail is None:
+        trail = _CHEVRON if tag == "button" else ""
+    typ = " type='button'" if tag == "button" else ""
+    return (f"<{tag}{typ} class='plan-row w-full flex items-center gap-3 px-5 py-2 text-left {cls}' {attrs}>"
+            f"{thumb}{_row_label(label)}<div class='flex-1 min-w-0'>{body}</div>{trail}</{tag}>")
+
+
+def _plan_card(title: str, rows: str, *, side: str = "", sub: str = "", id: str = "") -> str:
+    """Cream day-style card: serif title (+ right-hand note), optional line, rows."""
+    return (f"<div class='card plan-day py-4' {f'id={id!r}' if id else ''}>"
+            f"<div class='flex items-baseline justify-between mb-1.5 px-5'>"
+            f"<span class='serif text-xl font-medium tracking-tight'>{title}</span>{side}</div>"
+            f"{f'<p class="text-xs text-stone-500 px-5 mb-2">{sub}</p>' if sub else ''}{rows}</div>")
+
+
 def _vote_dots(n: int) -> str:
     return "●" * min(n, 4) if n else ""
 
@@ -2225,32 +2267,22 @@ def plan_page(
             if s.note:
                 # Free-text entry — no recipe behind it, so no swap/move;
                 # just the text and a remove button.
-                slot_rows.append(
-                    f"<div class='slot-note flex items-center gap-3 px-5 py-2 border-b border-stone-100 last:border-0'>"
-                    f"  <div class='shrink-0 w-10 h-10 rounded-lg bg-stone-100 flex items-center justify-center text-lg'>{_note_icon(s.note)}</div>"
-                    f"  <span class='uppercase text-stone-400 font-semibold shrink-0' style='font-size:10px;letter-spacing:0.1em;width:4.25rem;white-space:nowrap;'>{_h(s.meal)}</span>"
-                    f"  <div class='flex-1 min-w-0'><span class='serif text-lg font-medium'>{_h(s.note)}</span></div>"
-                    f"  <button type='button' class='note-del text-stone-300 hover:text-rose-600 px-2 text-xl leading-none shrink-0' "
-                    f"data-date='{s.date.isoformat()}' data-meal='{s.meal}' data-text='{_h(s.note)}' aria-label='Remove'>×</button>"
-                    f"</div>"
-                )
+                slot_rows.append(_plan_row(
+                    _thumb(_note_icon(s.note), "bg-stone-100"),
+                    s.meal,
+                    f"<span class='serif text-lg font-medium'>{_h(s.note)}</span>",
+                    trail=f"<button type='button' class='note-del text-stone-300 hover:text-rose-600 px-2 text-xl leading-none shrink-0' "
+                          f"data-date='{s.date.isoformat()}' data-meal='{s.meal}' data-text='{_h(s.note)}' aria-label='Remove'>×</button>",
+                    cls="slot-note"))
                 continue
             if s.recipe_id is None:
-                thumb = (
-                    "<div class='shrink-0 w-10 h-10 rounded-lg border-2 border-dashed border-amber-300 "
-                    "flex items-center justify-center text-amber-700 text-lg font-medium drop-thumb hover:border-amber-500 transition-colors'>+</div>"
-                )
-                cell = (
-                    "<span class='text-amber-800 serif italic text-base font-medium'>Add a meal</span>"
-                )
+                thumb = _thumb_add()
+                cell = _row_prompt("Add a meal")
                 actions = ""
             else:
                 emoji = _recipe_emoji(s.recipe_name)
                 color = _recipe_color(s.recipe_id)
-                thumb = (
-                    f"<div class='shrink-0 w-10 h-10 rounded-lg {color} "
-                    f"flex items-center justify-center text-lg'>{emoji}</div>"
-                )
+                thumb = _thumb(emoji, color)
                 is_lead = (s.position or 1) == 1 and (s.total_slots or 0) > 1
                 lead_html = (
                     "<span class='inline-block bg-amber-100 text-amber-900 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider mr-1'>⚓ Leads</span>"
@@ -2293,7 +2325,7 @@ def plan_page(
                     f"data-date='{s.date.isoformat()}' data-meal='{s.meal}' "
                     f"data-recipe-id='{s.recipe_id}' data-recipe-name='{_h(s.recipe_name)}'>"
                     f"  {thumb}"
-                    f"  <span class='uppercase text-stone-400 font-semibold shrink-0' style='font-size:10px;letter-spacing:0.1em;width:4.25rem;white-space:nowrap;'>{_h(s.meal)}</span>"
+                    f"  {_row_label(s.meal)}"
                     f"  <div class='flex-1 min-w-0'>{cell}</div>"
                     f"  {actions}"
                     f"</div>"
@@ -2314,15 +2346,9 @@ def plan_page(
                 # droppable, share fate with the cook session.
                 is_empty = s.recipe_id is None
                 if is_empty:
-                    slot_rows.append(
-                        f"<button type='button' class='slot-add w-full flex items-center gap-3 px-5 py-2 border-b border-stone-100 last:border-0 drop-target text-left' "
-                        f"data-empty='1' data-date='{s.date.isoformat()}' data-meal='{s.meal}'>"
-                        f"  {thumb}"
-                        f"  <span class='uppercase text-stone-400 font-semibold shrink-0' style='font-size:10px;letter-spacing:0.1em;width:4.25rem;white-space:nowrap;'>{_h(s.meal)}</span>"
-                        f"  <div class='flex-1 min-w-0'>{cell}</div>"
-                        f"  <span class='text-amber-400 shrink-0 text-lg leading-none' aria-hidden='true'>›</span>"
-                        f"</button>"
-                    )
+                    slot_rows.append(_plan_row(
+                        thumb, s.meal, cell, tag="button", cls="slot-add drop-target",
+                        attrs=f"data-empty='1' data-date='{s.date.isoformat()}' data-meal='{s.meal}'"))
                 else:
                     # Leftover row — also a valid drop target so a session
                     # can be moved onto a slot currently occupied by its
@@ -2332,15 +2358,9 @@ def plan_page(
                     # src.session_id; cross-session drops still raise
                     # cleanly. Without this class the drag-handler can't
                     # see the slot as droppable at all.
-                    slot_rows.append(
-                        f"<div class='slot-leftover flex items-center gap-3 px-5 py-2 border-b border-stone-100 last:border-0 drop-target' "
-                        f"data-date='{s.date.isoformat()}' data-meal='{s.meal}'>"
-                        f"  {thumb}"
-                        f"  <span class='uppercase text-stone-400 font-semibold shrink-0' style='font-size:10px;letter-spacing:0.1em;width:4.25rem;white-space:nowrap;'>{_h(s.meal)}</span>"
-                        f"  <div class='flex-1 min-w-0'>{cell}</div>"
-                        f"  {actions}"
-                        f"</div>"
-                    )
+                    slot_rows.append(_plan_row(
+                        thumb, s.meal, cell, trail=actions, cls="slot-leftover drop-target",
+                        attrs=f"data-date='{s.date.isoformat()}' data-meal='{s.meal}'"))
 
         # A freshly-cooked lunch (not a leftover) gets made the evening
         # before — it may be eaten at the office — so the reminder sits
@@ -2429,61 +2449,53 @@ def plan_page(
         for pr in pickable
     )
 
-    mine_html = "".join(
-        f"<span class='inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm bg-white border border-stone-200'>"
-        f"{_recipe_emoji(by_id[i].name_english or by_id[i].name_original, by_id[i].emoji)} {_h(by_id[i].display_title())}</span>"
-        for i in my_picks if i in by_id) or "<span class='text-sm text-stone-400'>None yet.</span>"
-    tally_html = "".join(
-        f"<div class='flex items-center gap-3 py-1'><span class='flex-1 min-w-0 truncate serif'>{_h(by_id[i].display_title())}</span>"
-        f"<span class='text-sm' style='color:#B45309'>{_vote_dots(n)} {n}</span></div>"
+    # Vote: the tally as plan rows (yours marked), then the pick button.
+    def _recipe_thumb(r: Recipe) -> str:
+        return _thumb(_recipe_emoji(r.name_english or r.name_original, r.emoji), _recipe_color(r.id))
+    vote_rows = "".join(
+        _plan_row(_recipe_thumb(by_id[i]), "yours" if i in my_picks else "",
+                  f"<span class='serif text-lg font-medium'>{_h(by_id[i].display_title())}</span>",
+                  trail=f"<span class='shrink-0 text-sm' style='color:#B45309'>{_vote_dots(n)} {n}</span>")
         for i, n in tally.most_common() if i in by_id)
-    vote_card = f"""
-      <div class="card p-4 mt-6" id="vote">
-        <div class="flex items-baseline justify-between">
-          <div class="serif text-lg font-medium">Vote</div>
-          <div class="text-xs text-stone-500">{'no votes yet' if not voters else f"{voters} phone{'s' if voters != 1 else ''} voted"}</div>
-        </div>
-        <p class="text-xs text-stone-500 mt-1">Each phone picks up to {votes.MAX_VOTES} recipes for the week of {vote_week.strftime('%b %-d')}. The most-voted show first when you add a meal.</p>
-        <div class="flex flex-wrap gap-2 mt-3">{mine_html}</div>
-        <button type="button" id="vt-open" class="mt-3 w-full rounded-xl py-2 text-sm font-medium" style="background:#FEF3C7;color:#92400E">{'Change my picks' if my_picks else f'Pick my top {votes.MAX_VOTES}'}</button>
-        {f'<div class="mt-3 pt-2" style="border-top:1px solid #E7E5E4"><div class="text-xs uppercase text-stone-400 mb-1" style="letter-spacing:0.12em">Tally</div>{tally_html}</div>' if tally_html else ''}
-      </div>"""
+    vote_rows += _plan_row(
+        _thumb_add(), "", _row_prompt('Change my picks' if my_picks else f'Pick my top {votes.MAX_VOTES}'),
+        tag="button", attrs="id='vt-open'")
+    vote_card = "<div class='mt-6'>" + _plan_card(
+        "Vote", vote_rows, id="vote",
+        side=f"<span class='text-xs text-stone-400'>{'no votes yet' if not voters else f'{voters} phone' + ('s' if voters != 1 else '') + ' voted'}</span>",
+        sub=f"Each phone picks up to {votes.MAX_VOTES} recipes for the week of {vote_week.strftime('%b %-d')}. "
+            f"The most-voted show first when you add a meal.") + "</div>"
 
+    # Prep day: day chips, then a lunch row and a dinner row like any meal.
     def prep_pick(meal: str, when: str) -> str:
-        return f"""
-        <div class="mt-3">
-          <div class="text-xs uppercase text-stone-400" style="letter-spacing:0.12em">{"Lunches" if meal == "lunch" else "Dinners"} · {when}</div>
-          <button type="button" class="pk-open mt-1 w-full flex items-center gap-3 rounded-xl px-3 py-3 text-left"
-                  data-meal="{meal}" style="border:1.5px dashed #FCD34D">
-            <span class="pk-emoji shrink-0 text-xl">＋</span>
-            <span class="pk-name flex-1 min-w-0 truncate serif text-lg" style="color:#B45309">Choose a recipe</span>
-          </button>
-          <div class="pk-srv mt-2 items-center gap-3" data-meal="{meal}" style="display:none">
-            <div class="flex items-center border border-stone-200 rounded-lg bg-white shrink-0" style="white-space:nowrap">
-              <button type="button" class="pk-dec px-3 py-1 text-lg leading-none" aria-label="Fewer servings">−</button>
-              <span class="px-1 text-sm"><b class="pk-n"></b> srv</span>
-              <button type="button" class="pk-inc px-3 py-1 text-lg leading-none" aria-label="More servings">+</button>
-            </div>
-            <span class="pk-covers text-xs text-stone-500"></span>
-          </div>
-          <button type="button" class="pk-all mt-2 text-sm rounded-lg px-3 py-1" data-meal="{meal}"
-                  style="display:none;background:#FEF3C7;color:#92400E"></button>
-        </div>"""
+        return (_plan_row(_thumb_add(), "lunches" if meal == "lunch" else "dinners",
+                          f"<div class='pk-name'>{_row_prompt('Choose a recipe')}</div>"
+                          f"<div class='text-xs text-stone-400 mt-0.5'>{when}</div>",
+                          tag="button", cls="pk-open", attrs=f"data-meal='{meal}'")
+                + f"""<div class="pk-srv items-center gap-3 px-3 pb-2" data-meal="{meal}" style="display:none">
+                  <div class="flex items-center border border-stone-200 rounded-lg bg-white shrink-0" style="white-space:nowrap">
+                    <button type="button" class="pk-dec px-3 py-1 text-lg leading-none" aria-label="Fewer servings">−</button>
+                    <span class="px-1 text-sm"><b class="pk-n"></b> srv</span>
+                    <button type="button" class="pk-inc px-3 py-1 text-lg leading-none" aria-label="More servings">+</button>
+                  </div>
+                  <span class="pk-covers text-xs text-stone-500"></span>
+                </div>
+                <button type="button" class="pk-all mx-3 mb-2 text-sm rounded-lg px-3 py-1" data-meal="{meal}"
+                        style="display:none;background:#FEF3C7;color:#92400E"></button>""")
     day_chips = "".join(
         f"<button type='button' class='pd-chip rounded-lg py-2 text-center border' data-date='{d.isoformat()}' "
         f"style='{'background:#B45309;color:white;border-color:#B45309' if d == prep_default else 'background:white;border-color:#E7E5E4'}'>"
         f"<div class='text-sm font-medium'>{d.strftime('%a')}</div><div style='font-size:10px' class='opacity-75'>{d.strftime('%-d')}</div></button>"
         for d in prep_days)
-    prep_card = f"""
-      <div class="card p-4 mt-6" id="prep">
-        <div class="serif text-lg font-medium">Prep day</div>
-        <p class="text-xs text-stone-500 mt-1">Cook two meals in one go, one for lunches and one for dinners. Leftovers fill the open meals through {prep_end.strftime('%A %b %-d')}.</p>
-        <div class="grid gap-1 mt-3" style="grid-template-columns:repeat(7,minmax(0,1fr))">{day_chips}</div>
-        {prep_pick("lunch", "from the next day")}
-        {prep_pick("dinner", "from that evening")}
-        <button type="button" id="ps-fill" class="mt-4 w-full text-white font-medium py-3 rounded-xl" style="background:#1C1917">Fill the week</button>
-        <div id="ps-msg" class="text-sm mt-2" style="color:#B91C1C"></div>
-      </div>"""
+    prep_card = "<div class='mt-6'>" + _plan_card(
+        "Prep day",
+        f"<div class='grid gap-1 px-3 mb-2' style='grid-template-columns:repeat(7,minmax(0,1fr))'>{day_chips}</div>"
+        + prep_pick("lunch", "from the next day") + prep_pick("dinner", "from that evening")
+        + "<div class='px-3 pt-1'><button type='button' id='ps-fill' class='w-full text-white font-medium py-3 rounded-xl' style='background:#1C1917'>Fill the week</button>"
+          "<div id='ps-msg' class='text-sm mt-2' style='color:#B91C1C'></div></div>",
+        id="prep",
+        sub=f"Cook two meals in one go, one for lunches and one for dinners. "
+            f"Leftovers fill the open meals through {prep_end.strftime('%A %b %-d')}.") + "</div>"
 
     prev_iso = (start_date - _Td(days=7)).isoformat()
     next_iso = (start_date + _Td(days=7)).isoformat()
@@ -2508,7 +2520,6 @@ def plan_page(
         {''.join(day_blocks)}
       </div>
 
-      {f'<div class="card p-8 text-center mt-6"><div class="serif text-2xl text-stone-400 italic mb-1">Nothing planned.</div><p class="text-sm text-stone-500 mt-2">Tap a recipe from the <a href="{PREFIX}/app/" class="text-amber-700 hover:underline">Library</a> and use Add to plan to start the week.</p></div>' if all(s.recipe_id is None and not s.note for d in view for s in d.slots) else ''}
 
       {prep_card}
       <a href="{PREFIX}/app/shop" class="mt-6 block card text-center py-4 serif italic text-lg matte-emerald hover:shadow-lg transition-shadow">
@@ -2646,9 +2657,8 @@ def plan_page(
           padding-bottom: 0.5rem;
         }}
         .plan-day > .flex {{ padding-left: 1rem; padding-right: 1rem; }}
-        .plan-day .slot-add,
-        .plan-day .swipe-row,
-        .plan-day .slot-leftover {{
+        .plan-day .plan-row,
+        .plan-day .swipe-row {{
           background: white;
           border-radius: 0.875rem;
           border-bottom: 0 !important;
@@ -2998,11 +3008,11 @@ def plan_page(
         const addDays = (iso, n) => {{ const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }};
         function choosePrep(meal, btn) {{
           picks[meal] = {{ id: +btn.dataset.recipeId, srv: +btn.dataset.srv }};
-          const card = document.querySelector('.pk-open[data-meal="' + meal + '"]');
-          card.querySelector('.pk-emoji').textContent = btn.dataset.emoji;
-          card.querySelector('.pk-name').textContent = btn.dataset.name;
-          card.querySelector('.pk-name').style.color = '#1C1917';
-          card.style.border = '1px solid #E7E5E4'; card.style.background = 'white';
+          const row = document.querySelector('.pk-open[data-meal="' + meal + '"]');
+          const th = row.firstElementChild;
+          th.textContent = btn.dataset.emoji; th.className = 'shrink-0 w-10 h-10 rounded-lg flex items-center justify-center text-lg bg-amber-50';
+          row.querySelector('.pk-name').innerHTML = '<span class="serif text-lg font-medium"></span>';
+          row.querySelector('.pk-name span').textContent = btn.dataset.name;
           showSrv(meal);
         }}
         function showSrv(meal) {{
