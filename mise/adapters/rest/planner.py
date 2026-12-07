@@ -224,24 +224,6 @@ def get_plan(
 
 # ---------------------------------------------------------------- planning session
 
-class StatusIn(BaseModel):
-    date: _date
-    meal: str
-    status: str  # home | away | out | flex
-
-
-@router.post("/status", status_code=200)
-def set_status(body: StatusIn, db: Session = Depends(get_session)) -> dict:
-    from mise.services import weekplan
-    try:
-        weekplan.set_status(db, body.date, body.meal, body.status)
-        db.commit()
-    except ValueError as e:
-        db.rollback()
-        raise HTTPException(status_code=409 if "already taken" in str(e) else 400, detail=str(e)) from e
-    return {"ok": True}
-
-
 class PrepIn(BaseModel):
     prep_date: _date
     end_date: _date

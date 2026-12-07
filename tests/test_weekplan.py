@@ -34,22 +34,23 @@ def test_windows():
     assert weekplan.next_week(THU)[0] == date(2026, 6, 8) and len(weekplan.next_week(THU)) == 7
 
 
-def test_status_cycle(session, household):
+def _note(session, d, meal, text):
+    from mise.services import planner
+    planner.add_note(d, meal, text, session)
+
+
+def test_status_notes(session, household):
     d = date(2026, 6, 8)
-    weekplan.set_status(session, d, "dinner", "away")
-    weekplan.set_status(session, d, "dinner", "out")
+    _note(session, d, "dinner", "Eating out")
+    assert weekplan.status_of("Eating out") == "out" and weekplan.status_of("Picnic") == "note"
     assert weekplan.uncovered(session, [d]) == [(d, "lunch")]
-    weekplan.set_status(session, d, "dinner", "home")
-    assert weekplan.uncovered(session, [d]) == [(d, "lunch"), (d, "dinner")]
-    with pytest.raises(ValueError):
-        weekplan.set_status(session, d, "dinner", "bogus")
 
 
 def test_prep_day_skips_away_and_leftovers_flow_around_it(session, household):
     nw = weekplan.next_week(THU)
-    weekplan.set_status(session, nw[0], "lunch", "away")
-    weekplan.set_status(session, nw[0], "dinner", "away")
-    weekplan.set_status(session, nw[3], "dinner", "out")  # Thursday dinner out
+    _note(session, nw[0], "lunch", "Away")
+    _note(session, nw[0], "dinner", "Away")
+    _note(session, nw[3], "dinner", "Eating out")  # Thursday dinner out
     prep = weekplan.default_prep_day(session, nw)
     assert prep == nw[1]  # Tuesday, first home dinner
     chili = _recipe(session, household, "Chili", 8)  # 4 dinners
@@ -72,28 +73,33 @@ def test_servings_override_and_end_limit(session, household):
     assert sorted(r.date for r in session.exec(select(SlotAssignment)).all()) == [nw[5], nw[6]]
 
 
-def test_session_page_and_endpoints(client, session, household):
+def test_plan_page_has_vote_and_prep_and_old_page_redirects(client, session, household):
+    from datetime import datetime
     r = _recipe(session, household, "Chili", 8)
-    page = client.get("/app/plan/session")
-    assert page.status_code == 200 and "Your week" in page.text and "Chili" in page.text
+    r.reviewed_at = datetime.now(); session.add(r); session.commit()
+    page = client.get("/app/plan")
+    assert page.status_code == 200
+    assert 'id="vote"' in page.text and 'id="prep"' in page.text and "Chili" in page.text
+    assert "wk-cell" not in page.text  # the old grid is gone
+    old = client.get("/app/plan/session", follow_redirects=False)
+    assert old.status_code == 303 and old.headers["location"].endswith("/app/plan")
     nw = weekplan.next_week(date.today())
-    assert client.post("/plan/status", json={"date": nw[0].isoformat(), "meal": "lunch", "status": "away"}).status_code == 200
     res = client.post("/plan/prep", json={"prep_date": nw[0].isoformat(), "end_date": nw[-1].isoformat(),
                                            "dinner_recipe_id": r.id})
     assert res.json() == {"placed": 1}
     assert client.post("/plan/prep", json={"prep_date": nw[0].isoformat(), "end_date": nw[-1].isoformat()}).status_code == 400
 
 
-def test_session_page_script_parses(client, tmp_path, household):
+def test_plan_page_script_parses(client, tmp_path, household):
     import re
     import shutil
     import subprocess
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
-    js = re.findall(r"<script>(.*?)</script>", client.get("/app/plan/session").text, re.S)
+    js = re.findall(r"<script>(.*?)</script>", client.get("/app/plan").text, re.S)
     f = tmp_path / "page.js"
-    f.write_text([j for j in js if "wk-cell" in j][0])
+    f.write_text([j for j in js if "toggleVote" in j][0])
     r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
 

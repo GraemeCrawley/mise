@@ -694,7 +694,7 @@ def _shell(title: str, body: str, active: str = "library") -> str:
   </header>
   <!-- Unplanned meals in the next two days, filled in by the badge sync below. -->
   <div id="gap-banner" hidden class="max-w-2xl mx-auto px-5 pt-3">
-    <a id="gap-link" href="{PREFIX}/app/plan/session" style="display:flex;align-items:center;gap:0.6rem;background:#FEF3C7;border:1px solid #FCD34D;border-radius:0.9rem;padding:0.6rem 0.85rem;color:#78350F;font-size:0.875rem;">
+    <a id="gap-link" href="{PREFIX}/app/plan" style="display:flex;align-items:center;gap:0.6rem;background:#FEF3C7;border:1px solid #FCD34D;border-radius:0.9rem;padding:0.6rem 0.85rem;color:#78350F;font-size:0.875rem;">
       <span aria-hidden="true">🍽️</span>
       <span id="gap-text" style="flex:1;"></span>
       <span style="font-weight:600;white-space:nowrap;">Plan it →</span>
@@ -778,8 +778,7 @@ def _shell(title: str, body: str, active: str = "library") -> str:
           const parts = byDay.map(d => `${{d.day}}'s ${{d.meals.join(' and ')}}`);
           const list = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0];
           document.getElementById('gap-text').textContent = `${{list}} ${{gaps.length > 1 ? "aren't" : "isn't"}} planned`;
-          // The planning session: the open meals, the vote, and a prep day in one place.
-          document.getElementById('gap-link').href = '{PREFIX}/app/plan/session';
+          document.getElementById('gap-link').href = '{PREFIX}/app/plan?start=' + gaps[0].date;
         }};
         const syncBadge = () => fetch('{PREFIX}/push/badge', {{ credentials: 'include', redirect: 'manual' }})
           .then(r => r.ok ? r.json() : null)
@@ -2109,314 +2108,11 @@ def recipe_draft_page(recipe_id: int, db: Session = Depends(get_session)) -> HTM
 # Plan
 # =============================================================================
 
-_STATUS_PILL = {
-    "away": ("✈️ Away", "#EEF2FF", "#3730A3"),
-    "out": ("🍴 Out", "#FDF2F8", "#9D174D"),
-    "flex": ("〰️ Flex", "#F5F5F4", "#57534E"),
-}
-
-
-def _week_cell(s) -> str:
-    """One lunch/dinner box in the planning grid. Every box opens the sheet."""
-    from mise.services import weekplan
-    data = f"data-date='{s.date.isoformat()}' data-meal='{s.meal}' data-label='{s.date.strftime('%A')} {s.meal}'"
-    base = "wk-cell w-full text-left rounded-xl px-2 py-2 min-w-0"
-    if s.recipe_id is not None:
-        lead = (s.position or 1) == 1
-        sub = "fresh" if lead else f"leftover {s.position}/{s.total_slots}"
-        return (f"<button type='button' class='{base} {_recipe_color(s.recipe_id)}' {data} data-filled='1' "
-                f"style='opacity:{1 if lead else 0.7}'>"
-                f"<div class='text-xs font-medium truncate'>{_recipe_emoji(s.recipe_name)} {_h(s.recipe_name)}</div>"
-                f"<div class='text-stone-500' style='font-size:10px'>{sub}</div></button>")
-    st = weekplan.status_of(s.note)
-    if st in _STATUS_PILL:
-        label, bg, fg = _STATUS_PILL[st]
-        return (f"<button type='button' class='{base} text-sm font-medium' {data} data-status='{st}' "
-                f"style='background:{bg};color:{fg}'>{label}</button>")
-    if st == "note":
-        return (f"<button type='button' class='{base} text-xs truncate' {data} data-filled='1' "
-                f"style='background:#F5F5F4'>📝 {_h(s.note)}</button>")
-    return (f"<button type='button' class='{base} wk-empty text-center text-lg' {data} "
-            f"style='border:1.5px dashed #FCD34D;color:#B45309'>+</button>")
-
-
-@router.get("/app/plan/session", response_class=HTMLResponse)
-def plan_session_page(request: Request, db: Session = Depends(get_session)) -> HTMLResponse:
-    import secrets
-
-    from mise.services import votes, weekplan
-    from mise.services.reminders import household_today
-    today = household_today(db)
-    shown, nw = weekplan.planning_days(today)
-    ahead = today.weekday() >= weekplan.PLAN_AHEAD_FROM  # next week is on the page
-    start, end = shown[0], shown[-1]
-    view = planner_service.get_view(start, (end - start).days + 1, db)
-    prep_default = weekplan.default_prep_day(db, nw)
-    open_count = len(weekplan.uncovered(db, [d.date for d in view]))
-    # Phones are anonymous: a random id in a cookie tells one ballot from another.
-    device = request.cookies.get("mise_device") or secrets.token_urlsafe(12)
-    vote_week = votes.week_of(nw[0])
-    tally, voters = votes.tally(db, vote_week)
-    my_picks = votes.mine(db, vote_week, device)
-
-    rows = []
-    for day in view:
-        if ahead and day.date == nw[0] and day is not view[0]:
-            rows.append("<div class='serif text-base font-medium pt-3 pb-1' style='border-top:1px solid #E7E5E4'>Next week</div>")
-        cells = "".join(_week_cell(next(x for x in day.slots if x.meal == m)) for m in weekplan.MEALS)
-        rows.append(
-            f"<div class='grid gap-2 items-stretch' style='grid-template-columns:3.25rem 1fr 1fr'>"
-            f"<div class='pt-1'><div class='text-sm font-medium'>{day.date.strftime('%a')}</div>"
-            f"<div class='text-stone-400' style='font-size:11px'>{day.date.strftime('%b %-d')}</div></div>{cells}</div>")
-
-    hh = db.exec(select(Household)).first() or Household()
-    recipes = sorted(db.exec(select(Recipe).where(Recipe.archived == False)).all(),  # noqa: E712
-                     key=lambda r: (-tally[r.id], "Favourites" not in (r.tags or []), r.display_title().lower()))
-    recipe_rows = "".join(
-        f"<button type='button' class='rc-row w-full flex items-center gap-3 px-2 py-2 rounded-lg text-left' "
-        f"data-id='{r.id}' data-srv='{r.servings or 2}' data-name='{_h(r.display_title())}' "
-        f"data-emoji='{_h(_recipe_emoji(r.name_english or r.name_original, r.emoji))}' "
-        f"{_rf_attrs(r)} data-picked='{1 if r.id in my_picks else ''}'>"
-        f"<span class='shrink-0 w-9 h-9 rounded-lg {_recipe_color(r.id)} flex items-center justify-center'>"
-        f"{_recipe_emoji(r.name_english or r.name_original, r.emoji)}</span>"
-        f"<span class='flex-1 min-w-0 truncate serif'>{_h(r.display_title())}</span>"
-        f"<span class='rc-tick shrink-0 text-sm font-medium' style='color:#B45309'></span>"
-        f"<span class='shrink-0 text-xs font-medium' style='color:#B45309'>{f'{_vote_dots(tally[r.id])} {tally[r.id]}' if tally[r.id] else ''}</span>"
-        f"<span class='text-rose-500 text-sm'>{'♥' if 'Favourites' in (r.tags or []) else ''}</span></button>"
-        for r in recipes if r.servings)
-    day_chips = "".join(
-        f"<button type='button' class='pd-chip rounded-lg py-2 text-center border' data-date='{d.isoformat()}' "
-        f"style='{'background:#B45309;color:white;border-color:#B45309' if d == prep_default else 'background:white;border-color:#E7E5E4'}'>"
-        f"<div class='text-sm font-medium'>{d.strftime('%a')}</div><div style='font-size:10px' class='opacity-75'>{d.strftime('%-d')}</div></button>"
-        for d in nw)
-
-    by_id = {r.id: r for r in recipes}
-    mine_html = "".join(
-        f"<span class='inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm bg-white border border-stone-200'>"
-        f"{_recipe_emoji(by_id[i].name_english or by_id[i].name_original, by_id[i].emoji)} {_h(by_id[i].display_title())}</span>"
-        for i in my_picks if i in by_id) or "<span class='text-sm text-stone-400'>None yet.</span>"
-    tally_html = "".join(
-        f"<div class='flex items-center gap-3 py-1'><span class='flex-1 min-w-0 truncate serif'>{_h(by_id[i].display_title())}</span>"
-        f"<span class='text-sm' style='color:#B45309'>{_vote_dots(n)} {n}</span></div>"
-        for i, n in tally.most_common() if i in by_id)
-    vote_status = ("No one has voted yet." if not voters else
-                   f"{voters} phone{'s' if voters != 1 else ''} voted. Top picks show first when you choose recipes.")
-
-    def prep_card(meal: str, when: str) -> str:
-        return f"""
-        <div class="mt-3">
-          <div class="text-xs uppercase text-stone-400" style="letter-spacing:0.12em">{"Lunches" if meal == "lunch" else "Dinners"} · {when}</div>
-          <button type="button" class="pk-open mt-1 w-full flex items-center gap-3 rounded-xl px-3 py-3 text-left"
-                  data-meal="{meal}" style="border:1.5px dashed #FCD34D">
-            <span class="pk-emoji shrink-0 text-xl">＋</span>
-            <span class="pk-name flex-1 min-w-0 truncate serif text-lg" style="color:#B45309">Choose a recipe</span>
-          </button>
-          <div class="pk-srv mt-2 items-center gap-3" data-meal="{meal}" style="display:none">
-            <div class="flex items-center border border-stone-200 rounded-lg bg-white shrink-0" style="white-space:nowrap">
-              <button type="button" class="pk-dec px-3 py-1 text-lg leading-none" aria-label="Fewer servings">−</button>
-              <span class="px-1 text-sm"><b class="pk-n"></b> srv</span>
-              <button type="button" class="pk-inc px-3 py-1 text-lg leading-none" aria-label="More servings">+</button>
-            </div>
-            <span class="pk-covers text-xs text-stone-500"></span>
-          </div>
-          <button type="button" class="pk-all mt-2 text-sm rounded-lg px-3 py-1" data-meal="{meal}"
-                  style="display:none;background:#FEF3C7;color:#92400E"></button>
-        </div>"""
-
-    body = f"""
-      <div class="mb-1 text-[10px] uppercase tracking-[0.25em] text-stone-400">Weekly planning</div>
-      <h1 class="serif text-4xl font-medium tracking-tight leading-none">Plan the <em class="text-stone-500">week</em>.</h1>
-      <p class="text-sm text-stone-500 mt-2">Tomorrow through Sunday {end.strftime('%b %-d')}.{"" if ahead else " Next week joins on Thursday, your planning day."}</p>
-
-      <div class="card p-4 mt-5" id="week">
-        <div class="flex items-baseline justify-between">
-          <div class="serif text-lg font-medium">1 · Your week</div>
-          <div class="text-xs {'text-emerald-700' if not open_count else 'text-amber-800'}">{'All covered ✓' if not open_count else f'{open_count} open'}</div>
-        </div>
-        <p class="text-xs text-stone-500 mt-1">Tap a meal to mark it away, out or flex, or to pick a recipe.</p>
-        <div class="grid gap-2 mt-3 text-stone-400 uppercase" style="grid-template-columns:3.25rem 1fr 1fr;font-size:10px;letter-spacing:0.12em"><span></span><span>Lunch</span><span>Dinner</span></div>
-        <div class="space-y-2 mt-1">{''.join(rows)}</div>
-      </div>
-
-      <div class="card p-4 mt-4" id="vote">
-        <div class="flex items-baseline justify-between">
-          <div class="serif text-lg font-medium">2 · Vote</div>
-          <div class="text-xs text-stone-500">optional</div>
-        </div>
-        <p class="text-xs text-stone-500 mt-1">Each phone picks up to {votes.MAX_VOTES} recipes it wants. {vote_status}</p>
-        <div class="text-xs uppercase text-stone-400 mt-3" style="letter-spacing:0.12em">This phone's picks · {len(my_picks)}/{votes.MAX_VOTES}</div>
-        <div class="flex flex-wrap gap-2 mt-2">{mine_html}</div>
-        <button type="button" id="vt-open" class="mt-3 w-full rounded-xl py-2 text-sm font-medium" style="background:#FEF3C7;color:#92400E">{'Change my picks' if my_picks else f'Pick my top {votes.MAX_VOTES}'}</button>
-        {f'<div class="mt-3 pt-2" style="border-top:1px solid #E7E5E4"><div class="text-xs uppercase text-stone-400 mb-1" style="letter-spacing:0.12em">Tally</div>{tally_html}</div>' if tally_html else ''}
-      </div>
-
-      <div class="card p-4 mt-4">
-        <div class="serif text-lg font-medium">3 · Prep day</div>
-        <p class="text-xs text-stone-500 mt-1">Cook two meals in one go: one for lunches, one for dinners.</p>
-        <div class="grid gap-1 mt-3" style="grid-template-columns:repeat(7,minmax(0,1fr))">{day_chips}</div>
-        {prep_card("lunch", "from the next day")}
-        {prep_card("dinner", "from that evening")}
-        <button type="button" id="ps-fill" class="mt-4 w-full text-white font-medium py-3 rounded-xl" style="background:#1C1917">Fill the week</button>
-        <div id="ps-msg" class="text-sm mt-2" style="color:#B91C1C"></div>
-      </div>
-
-      <a href="{PREFIX}/app/shop" class="mt-4 block card text-center py-4 serif italic text-lg matte-emerald">Shopping list →</a>
-      <div style="height:6rem"></div>
-
-      <div id="sh" style="display:none;position:fixed;inset:0;z-index:60;animation:none;transform:none;opacity:1;background:rgba(28,25,23,0.45)">
-        <div id="sh-panel" style="position:absolute;left:0;right:0;bottom:0;top:calc(env(safe-area-inset-top) + 0.75rem);display:flex;flex-direction:column;background:#FAF7F2;border-radius:1.25rem 1.25rem 0 0;padding:1rem 1rem calc(0.5rem + env(safe-area-inset-bottom))">
-          <div class="flex items-center justify-between">
-            <div id="sh-title" class="serif text-xl font-medium"></div>
-            <button type="button" id="sh-x" class="text-stone-400 text-2xl leading-none px-2" aria-label="Close">×</button>
-          </div>
-          <div id="sh-status" class="grid grid-cols-4 gap-2 mt-3">
-            <button type="button" class="sh-st rounded-lg py-2 text-sm" data-status="away" style="background:#EEF2FF;color:#3730A3">✈️ Away</button>
-            <button type="button" class="sh-st rounded-lg py-2 text-sm" data-status="out" style="background:#FDF2F8;color:#9D174D">🍴 Out</button>
-            <button type="button" class="sh-st rounded-lg py-2 text-sm" data-status="flex" style="background:#F5F5F4;color:#57534E">〰️ Flex</button>
-            <button type="button" class="sh-st rounded-lg py-2 text-sm border border-stone-200 bg-white" data-status="home">Clear</button>
-          </div>
-          <div class="mt-3">{_recipe_filter("sh-list", [r for r in recipes if r.servings])}</div>
-          <div id="sh-list" class="mt-2" style="flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch">{recipe_rows}</div>
-          <button type="button" id="sh-done" class="mt-2 w-full text-white font-medium py-3 rounded-xl" style="display:none;background:#1C1917">Done</button>
-        </div>
-      </div>
-
-      <script>
-      (function() {{
-        const P = '{PREFIX}', PER = {hh.default_servings_per_meal or 2}, END = '{end.isoformat()}';
-        const $ = s => document.querySelector(s);
-        const post = async (path, body) => {{
-          const r = await fetch(P + path, {{ method: 'POST', headers: {{ 'Content-Type': 'application/json' }}, body: JSON.stringify(body) }});
-          const d = await r.json().catch(() => ({{}}));
-          if (!r.ok) throw new Error(d.detail || ('Error ' + r.status));
-          return d;
-        }};
-        const fail = e => window.notify ? window.notify(e.message, {{tone:'error'}}) : alert(e.message);
-        const reloadTo = id => {{ sessionStorage.setItem('ps-scroll', id); location.reload(); }};
-        try {{ const id = sessionStorage.getItem('ps-scroll'); if (id) {{ sessionStorage.removeItem('ps-scroll');
-          requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView()); }} }} catch (e) {{}}
-
-        // ---- the sheet: a slot (status + recipe) or a prep pick (recipe only)
-        let ctx = null;
-        function openSheet(c, title) {{
-          ctx = c; $('#sh-title').textContent = title;
-          $('#sh-status').style.display = c.kind === 'slot' ? '' : 'none';
-          $('#sh-done').style.display = c.kind === 'vote' ? '' : 'none';
-          paintTicks();
-          RecipeFilter.reset('sh-list');
-          $('#sh').style.display = 'block'; $('#sh-list').scrollTop = 0; lockPage();
-          const fab = document.getElementById('fb-fab'); if (fab) fab.style.display = 'none';
-        }}
-        function closeSheet() {{ const wasVote = ctx && ctx.kind === 'vote';
-          $('#sh').style.display = 'none'; unlockPage(); ctx = null;
-          if (wasVote && voteChanged) {{ reloadTo('vote'); return; }}
-          const fab = document.getElementById('fb-fab'); if (fab) fab.style.display = ''; }}
-        // iPhone ignores overflow:hidden on the page, so a drag outside the list
-        // scrolled the page behind and then the list stopped taking touches.
-        // Pin the page in place and only let the list itself move.
-        let savedY = 0;
-        function lockPage() {{ savedY = window.scrollY; const b = document.body.style;
-          b.position = 'fixed'; b.top = -savedY + 'px'; b.left = '0'; b.right = '0'; b.overflow = 'hidden'; }}
-        function unlockPage() {{ const b = document.body.style;
-          b.position = b.top = b.left = b.right = b.overflow = ''; window.scrollTo(0, savedY); }}
-        $('#sh').addEventListener('touchmove', e => {{
-          if (!e.target.closest('#sh-list, .rf-chips')) e.preventDefault(); }}, {{ passive: false }});
-        $('#sh-x').addEventListener('click', closeSheet);
-        $('#sh').addEventListener('click', e => {{ if (e.target.id === 'sh') closeSheet(); }});
-
-        document.querySelectorAll('.wk-cell').forEach(c => c.addEventListener('click', () => {{
-          if (c.dataset.filled) {{ location.href = P + '/app/plan?start=' + c.dataset.date; return; }}
-          openSheet({{ kind: 'slot', date: c.dataset.date, meal: c.dataset.meal }}, c.dataset.label.charAt(0).toUpperCase() + c.dataset.label.slice(1));
-        }}));
-        document.querySelectorAll('.sh-st').forEach(b => b.addEventListener('click', async () => {{
-          try {{ await post('/plan/status', {{ date: ctx.date, meal: ctx.meal, status: b.dataset.status }}); reloadTo('week'); }}
-          catch (e) {{ fail(e); }}
-        }}));
-        // ---- voting: the sheet in 'vote' mode ticks recipes instead of placing them
-        let voteChanged = false;
-        const VOTE_WEEK = '{vote_week.isoformat()}', MAXV = {votes.MAX_VOTES};
-        const nPicked = () => document.querySelectorAll('.rc-row[data-picked="1"]').length;
-        function paintTicks() {{ const on = ctx && ctx.kind === 'vote';
-          document.querySelectorAll('.rc-row').forEach(r => r.querySelector('.rc-tick').textContent = on && r.dataset.picked ? '✓' : '');
-          if (on) $('#sh-title').textContent = 'Your top ' + MAXV + ' · ' + nPicked() + '/' + MAXV; }}
-        $('#vt-open').addEventListener('click', () => openSheet({{ kind: 'vote' }}, ''));
-        $('#sh-done').addEventListener('click', closeSheet);
-        document.querySelectorAll('.rc-row').forEach(r => r.addEventListener('click', async () => {{
-          if (!ctx) return;
-          if (ctx.kind === 'vote') {{
-            try {{ const d = await post('/plan/vote', {{ week: VOTE_WEEK, recipe_id: +r.dataset.id }});
-              document.querySelectorAll('.rc-row').forEach(x => x.dataset.picked = d.mine.includes(+x.dataset.id) ? '1' : '');
-              voteChanged = true; paintTicks(); }}
-            catch (e) {{ fail(e); }}
-            return;
-          }}
-          if (ctx.kind === 'slot') {{
-            try {{ await post('/plan/place', {{ recipe_id: +r.dataset.id, date: ctx.date, meal: ctx.meal }}); reloadTo('week'); }}
-            catch (e) {{ fail(e); }}
-            return;
-          }}
-          picks[ctx.meal] = {{ id: +r.dataset.id, srv: +r.dataset.srv }};
-          const card = document.querySelector('.pk-open[data-meal="' + ctx.meal + '"]');
-          card.querySelector('.pk-emoji').textContent = r.dataset.emoji;
-          card.querySelector('.pk-name').textContent = r.dataset.name;
-          card.querySelector('.pk-name').style.color = '#1C1917';
-          card.style.border = '1px solid #E7E5E4'; card.style.background = 'white';
-          showSrv(ctx.meal); closeSheet();
-        }}));
-
-        // ---- prep day + picks
-        let prepDate = '{prep_default.isoformat()}';
-        const picks = {{}};
-        document.querySelectorAll('.pd-chip').forEach(b => b.addEventListener('click', () => {{
-          prepDate = b.dataset.date;
-          document.querySelectorAll('.pd-chip').forEach(x => {{ const on = x === b;
-            x.style.background = on ? '#B45309' : 'white'; x.style.color = on ? 'white' : ''; x.style.borderColor = on ? '#B45309' : '#E7E5E4'; }});
-          Object.keys(picks).forEach(showSrv);
-        }}));
-        document.querySelectorAll('.pk-open').forEach(b => b.addEventListener('click', () =>
-          openSheet({{ kind: 'pick', meal: b.dataset.meal }}, 'Recipe for ' + b.dataset.meal + 'es'.slice(b.dataset.meal === 'lunch' ? 0 : 1))));
-        function showSrv(meal) {{
-          const box = document.querySelector('.pk-srv[data-meal="' + meal + '"]'), p = picks[meal];
-          box.style.display = 'flex'; box.querySelector('.pk-n').textContent = p.srv;
-          const n = Math.max(1, Math.ceil(p.srv / PER));
-          box.querySelector('.pk-covers').textContent = 'covers ' + n + ' ' + meal + (n === 1 ? '' : (meal === 'lunch' ? 'es' : 's'));
-          // Offer the batch size that covers every open meal from its first day to Sunday.
-          const first = meal === 'lunch' ? addDays(prepDate, 1) : prepDate;
-          const open = [...document.querySelectorAll('.wk-empty[data-meal="' + meal + '"]')].filter(c => c.dataset.date >= first).length;
-          const all = document.querySelector('.pk-all[data-meal="' + meal + '"]');
-          if (open > n) {{ all.style.display = ''; all.dataset.srv = open * PER;
-            all.textContent = 'Make ' + open * PER + ' to cover all ' + open + ' ' + (meal === 'lunch' ? 'lunches' : 'dinners')
-              + (open > 4 ? ' (freeze the last few)' : ''); }}
-          else all.style.display = 'none';
-        }}
-        function addDays(iso, n) {{ const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }}
-        document.querySelectorAll('.pk-all').forEach(b => b.addEventListener('click', () => {{
-          picks[b.dataset.meal].srv = +b.dataset.srv; showSrv(b.dataset.meal); }}));
-        document.querySelectorAll('.pk-srv').forEach(box => {{
-          const meal = box.dataset.meal;
-          box.querySelector('.pk-dec').addEventListener('click', () => {{ picks[meal].srv = Math.max(1, picks[meal].srv - 1); showSrv(meal); }});
-          box.querySelector('.pk-inc').addEventListener('click', () => {{ picks[meal].srv = Math.min(60, picks[meal].srv + 1); showSrv(meal); }});
-        }});
-        $('#ps-fill').addEventListener('click', async ev => {{
-          const msg = $('#ps-msg');
-          if (!picks.lunch && !picks.dinner) {{ msg.textContent = 'Choose a lunch or a dinner recipe first.'; return; }}
-          ev.currentTarget.disabled = true; msg.textContent = '';
-          try {{
-            await post('/plan/prep', {{ prep_date: prepDate, end_date: END,
-              lunch_recipe_id: picks.lunch?.id ?? null, lunch_servings: picks.lunch?.srv ?? null,
-              dinner_recipe_id: picks.dinner?.id ?? null, dinner_servings: picks.dinner?.srv ?? null }});
-            reloadTo('week');
-          }} catch (e) {{ msg.textContent = e.message; ev.currentTarget.disabled = false; }}
-        }});
-      }})();
-      </script>
-    """
-    resp = HTMLResponse(_shell("Plan the week", body, active="plan"))
-    if "mise_device" not in request.cookies:
-        resp.set_cookie("mise_device", device, max_age=5 * 365 * 86400, path="/",
-                        secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https",
-                        httponly=True, samesite="lax")
-    return resp
+@router.get("/app/plan/session")
+def plan_session_page() -> RedirectResponse:
+    # The planning session now lives on the Plan page; old links and
+    # notifications land there.
+    return RedirectResponse(f"{PREFIX}/app/plan", status_code=303)
 
 
 def _vote_dots(n: int) -> str:
@@ -2493,6 +2189,7 @@ def _placing_banner(r: Recipe, srv: int, per_slot: int) -> str:
 
 @router.get("/app/plan", response_class=HTMLResponse)
 def plan_page(
+    request: Request,
     db: Session = Depends(get_session),
     start: str = "",
     place: int | None = None,
@@ -2692,28 +2389,101 @@ def plan_page(
           </div>
         """)
 
-    # Reviewed recipes for the swap picker — same gate as the library.
-    # Most-voted first, as in the planning session's picker.
-    from mise.services import votes
-    pick_tally, _ = votes.tally(db, votes.week_of(start_date))
+    # Votes and prep day: the weekly planning session, on this page.
+    import secrets
+
+    from mise.services import votes, weekplan
+    from mise.services.reminders import household_today
+    shown, prep_days = weekplan.planning_days(household_today(db))
+    prep_end = shown[-1]
+    prep_default = weekplan.default_prep_day(db, prep_days)
+    open_meals = {m: [d.isoformat() for d, mm in weekplan.uncovered(db, shown) if mm == m] for m in weekplan.MEALS}
+    # Phones are anonymous: a random id in a cookie tells one ballot from another.
+    device = request.cookies.get("mise_device") or secrets.token_urlsafe(12)
+    vote_week = votes.week_of(prep_days[0])
+    tally, voters = votes.tally(db, vote_week)
+    my_picks = votes.mine(db, vote_week, device)
+
+    # Reviewed recipes for the one picker (add, swap, vote, prep) — same
+    # gate as the library, most-voted first.
     pickable = sorted(db.exec(
         select(Recipe)
         .where(Recipe.archived == False)  # noqa: E712
         .where(Recipe.reviewed_at.is_not(None))
         .order_by(Recipe.name_english)
-    ).all(), key=lambda r: -pick_tally[r.id])
+    ).all(), key=lambda r: -tally[r.id])
+    by_id = {r.id: r for r in pickable}
     pick_rows = "".join(
         f"<button type='button' class='swap-pick flex items-center gap-3 w-full px-3 py-2 border-b border-stone-100 last:border-0 hover:bg-stone-50 text-left' "
-        f"data-recipe-id='{pr.id}' {_rf_attrs(pr)}>"
+        f"data-recipe-id='{pr.id}' data-srv='{pr.servings or 2}' data-name='{_h(pr.display_title())}' "
+        f"data-emoji='{_h(_recipe_emoji(pr.name_english or pr.name_original, pr.emoji))}' "
+        f"data-picked='{1 if pr.id in my_picks else ''}' {_rf_attrs(pr)}>"
         f"  <div class='w-9 h-9 rounded-lg {_recipe_color(pr.id)} flex items-center justify-center text-base shrink-0'>"
         f"    {_recipe_emoji(pr.name_english or pr.name_original, pr.emoji)}"
         f"  </div>"
         f"  <span class='serif text-sm font-medium flex-1 truncate'>{_h(pr.display_title())}</span>"
-        f"  <span class='shrink-0 text-xs font-medium' style='color:#B45309'>{f'{_vote_dots(pick_tally[pr.id])} {pick_tally[pr.id]}' if pick_tally[pr.id] else ''}</span>"
+        f"  <span class='vt-tick shrink-0 text-sm font-medium' style='color:#B45309'></span>"
+        f"  <span class='shrink-0 text-xs font-medium' style='color:#B45309'>{f'{_vote_dots(tally[pr.id])} {tally[pr.id]}' if tally[pr.id] else ''}</span>"
         f"  <span class='text-stone-300 text-xs'>›</span>"
         f"</button>"
         for pr in pickable
     )
+
+    mine_html = "".join(
+        f"<span class='inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm bg-white border border-stone-200'>"
+        f"{_recipe_emoji(by_id[i].name_english or by_id[i].name_original, by_id[i].emoji)} {_h(by_id[i].display_title())}</span>"
+        for i in my_picks if i in by_id) or "<span class='text-sm text-stone-400'>None yet.</span>"
+    tally_html = "".join(
+        f"<div class='flex items-center gap-3 py-1'><span class='flex-1 min-w-0 truncate serif'>{_h(by_id[i].display_title())}</span>"
+        f"<span class='text-sm' style='color:#B45309'>{_vote_dots(n)} {n}</span></div>"
+        for i, n in tally.most_common() if i in by_id)
+    vote_card = f"""
+      <div class="card p-4 mt-6" id="vote">
+        <div class="flex items-baseline justify-between">
+          <div class="serif text-lg font-medium">Vote</div>
+          <div class="text-xs text-stone-500">{'no votes yet' if not voters else f"{voters} phone{'s' if voters != 1 else ''} voted"}</div>
+        </div>
+        <p class="text-xs text-stone-500 mt-1">Each phone picks up to {votes.MAX_VOTES} recipes for the week of {vote_week.strftime('%b %-d')}. The most-voted show first when you add a meal.</p>
+        <div class="flex flex-wrap gap-2 mt-3">{mine_html}</div>
+        <button type="button" id="vt-open" class="mt-3 w-full rounded-xl py-2 text-sm font-medium" style="background:#FEF3C7;color:#92400E">{'Change my picks' if my_picks else f'Pick my top {votes.MAX_VOTES}'}</button>
+        {f'<div class="mt-3 pt-2" style="border-top:1px solid #E7E5E4"><div class="text-xs uppercase text-stone-400 mb-1" style="letter-spacing:0.12em">Tally</div>{tally_html}</div>' if tally_html else ''}
+      </div>"""
+
+    def prep_pick(meal: str, when: str) -> str:
+        return f"""
+        <div class="mt-3">
+          <div class="text-xs uppercase text-stone-400" style="letter-spacing:0.12em">{"Lunches" if meal == "lunch" else "Dinners"} · {when}</div>
+          <button type="button" class="pk-open mt-1 w-full flex items-center gap-3 rounded-xl px-3 py-3 text-left"
+                  data-meal="{meal}" style="border:1.5px dashed #FCD34D">
+            <span class="pk-emoji shrink-0 text-xl">＋</span>
+            <span class="pk-name flex-1 min-w-0 truncate serif text-lg" style="color:#B45309">Choose a recipe</span>
+          </button>
+          <div class="pk-srv mt-2 items-center gap-3" data-meal="{meal}" style="display:none">
+            <div class="flex items-center border border-stone-200 rounded-lg bg-white shrink-0" style="white-space:nowrap">
+              <button type="button" class="pk-dec px-3 py-1 text-lg leading-none" aria-label="Fewer servings">−</button>
+              <span class="px-1 text-sm"><b class="pk-n"></b> srv</span>
+              <button type="button" class="pk-inc px-3 py-1 text-lg leading-none" aria-label="More servings">+</button>
+            </div>
+            <span class="pk-covers text-xs text-stone-500"></span>
+          </div>
+          <button type="button" class="pk-all mt-2 text-sm rounded-lg px-3 py-1" data-meal="{meal}"
+                  style="display:none;background:#FEF3C7;color:#92400E"></button>
+        </div>"""
+    day_chips = "".join(
+        f"<button type='button' class='pd-chip rounded-lg py-2 text-center border' data-date='{d.isoformat()}' "
+        f"style='{'background:#B45309;color:white;border-color:#B45309' if d == prep_default else 'background:white;border-color:#E7E5E4'}'>"
+        f"<div class='text-sm font-medium'>{d.strftime('%a')}</div><div style='font-size:10px' class='opacity-75'>{d.strftime('%-d')}</div></button>"
+        for d in prep_days)
+    prep_card = f"""
+      <div class="card p-4 mt-6" id="prep">
+        <div class="serif text-lg font-medium">Prep day</div>
+        <p class="text-xs text-stone-500 mt-1">Cook two meals in one go, one for lunches and one for dinners. Leftovers fill the open meals through {prep_end.strftime('%A %b %-d')}.</p>
+        <div class="grid gap-1 mt-3" style="grid-template-columns:repeat(7,minmax(0,1fr))">{day_chips}</div>
+        {prep_pick("lunch", "from the next day")}
+        {prep_pick("dinner", "from that evening")}
+        <button type="button" id="ps-fill" class="mt-4 w-full text-white font-medium py-3 rounded-xl" style="background:#1C1917">Fill the week</button>
+        <div id="ps-msg" class="text-sm mt-2" style="color:#B91C1C"></div>
+      </div>"""
 
     prev_iso = (start_date - _Td(days=7)).isoformat()
     next_iso = (start_date + _Td(days=7)).isoformat()
@@ -2732,16 +2502,16 @@ def plan_page(
       <p class="text-sm text-stone-500 mt-2">{start_date.strftime('%b %-d')} — {(start_date + _Td(days=6)).strftime('%b %-d')}</p>
       {_placing_banner(placing, srv or 0, per_slot_default) if placing is not None else ''}
 
+      {vote_card}
+
       <div class="space-y-3 mt-6">
         {''.join(day_blocks)}
       </div>
 
       {f'<div class="card p-8 text-center mt-6"><div class="serif text-2xl text-stone-400 italic mb-1">Nothing planned.</div><p class="text-sm text-stone-500 mt-2">Tap a recipe from the <a href="{PREFIX}/app/" class="text-amber-700 hover:underline">Library</a> and use Add to plan to start the week.</p></div>' if all(s.recipe_id is None and not s.note for d in view for s in d.slots) else ''}
 
-      <a href="{PREFIX}/app/plan/session" class="mt-6 block card text-center py-4 serif italic text-lg hover:shadow-lg transition-shadow" style="background:#FFFBEB">
-        Plan the week and vote →
-      </a>
-      <a href="{PREFIX}/app/shop" class="mt-3 block card text-center py-4 serif italic text-lg matte-emerald hover:shadow-lg transition-shadow">
+      {prep_card}
+      <a href="{PREFIX}/app/shop" class="mt-6 block card text-center py-4 serif italic text-lg matte-emerald hover:shadow-lg transition-shadow">
         Build the shopping list →
       </a>
 
@@ -2782,7 +2552,7 @@ def plan_page(
                   <span class="text-xl">←</span><span>Back</span>
                 </button>
                 <h2 id="swap-title" class="serif text-lg font-medium tracking-tight">Swap for…</h2>
-                <span class="w-12"></span>
+                <button type="button" id="swap-done" class="ps-close w-12 text-right text-base font-medium text-amber-800" style="visibility:hidden">Done</button>
               </div>
               {_recipe_filter("swap-list", pickable)}
               <!-- Free-text entry (add mode only): leftovers, eating out… -->
@@ -2983,6 +2753,9 @@ def plan_page(
           swapView.hidden = true;
           const mv = sheet.querySelector('[data-view="move"]');
           if (mv) mv.hidden = true;
+          const voted = ctx.mode === 'vote' && voteChanged;
+          ctx = {{}}; paintTicks();
+          if (voted) location.reload();
         }}
         // Promote sheet to fullscreen when showing the recipe picker
         // — gives the search input a stable viewport (keyboard doesn't
@@ -3064,6 +2837,7 @@ def plan_page(
           openSwapFullscreen();
           noteForm.hidden = true; noteQuick.hidden = true;
           swapTitle.textContent = 'Swap for…';
+          ctx.mode = 'swap'; paintTicks();
           RecipeFilter.reset('swap-list');
           setTimeout(() => filter.focus(), 50);
         }});
@@ -3121,8 +2895,40 @@ def plan_page(
         }}
 
 
+        // ---- The same picker votes ('vote') and chooses prep recipes ('pick').
+        const VOTE_WEEK = '{vote_week.isoformat()}', MAXV = {votes.MAX_VOTES};
+        const swapDone = document.getElementById('swap-done');
+        let voteChanged = false;
+        function paintTicks() {{
+          const on = ctx.mode === 'vote';
+          swapDone.style.visibility = on ? 'visible' : 'hidden';
+          const rows = swapView.querySelectorAll('.swap-pick');
+          rows.forEach(r => r.querySelector('.vt-tick').textContent = on && r.dataset.picked ? '✓' : '');
+          if (on) swapTitle.textContent = 'Your top ' + MAXV + ' · ' + [...rows].filter(r => r.dataset.picked).length + '/' + MAXV;
+        }}
+        function openPicker(c, heading) {{
+          ctx = c; swapTitle.textContent = heading;
+          const mv = sheet.querySelector('[data-view="move"]');
+          if (mv) mv.hidden = true;
+          noteForm.hidden = noteQuick.hidden = true;
+          openSwapFullscreen(); RecipeFilter.reset('swap-list'); paintTicks(); show();
+        }}
+        document.getElementById('vt-open').addEventListener('click', () => openPicker({{ mode: 'vote' }}, ''));
+        async function toggleVote(btn) {{
+          try {{
+            const r = await fetch('{PREFIX}/plan/vote', {{ method: 'POST', headers: {{ 'Content-Type': 'application/json' }},
+              body: JSON.stringify({{ week: VOTE_WEEK, recipe_id: +btn.dataset.recipeId }}) }});
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.detail || r.status);
+            swapView.querySelectorAll('.swap-pick').forEach(x => x.dataset.picked = d.mine.includes(+x.dataset.recipeId) ? '1' : '');
+            voteChanged = true; paintTicks();
+          }} catch (e) {{ window.notify(e.message, {{tone:'error'}}); }}
+        }}
+
         swapView.querySelectorAll('.swap-pick').forEach(btn => {{
           btn.addEventListener('click', async () => {{
+            if (ctx.mode === 'vote') {{ toggleVote(btn); return; }}
+            if (ctx.mode === 'pick') {{ choosePrep(ctx.meal, btn); hide(); return; }}
             btn.disabled = true;
             // ctx.mode === 'add' for empty-slot tap; otherwise swap.
             const url = ctx.mode === 'add' ? '{PREFIX}/plan/place' : '{PREFIX}/plan/swap';
@@ -3183,6 +2989,64 @@ def plan_page(
             delBtn.disabled = false;
             status.textContent = 'Delete failed: ' + e.message;
           }}
+        }});
+
+        // ---- Prep day: one recipe for lunches, one for dinners, leftovers fill forward.
+        const PER = {per_slot_default}, PREP_END = '{prep_end.isoformat()}', OPEN = {_json.dumps(open_meals)};
+        let prepDate = '{prep_default.isoformat()}';
+        const picks = {{}};
+        const addDays = (iso, n) => {{ const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }};
+        function choosePrep(meal, btn) {{
+          picks[meal] = {{ id: +btn.dataset.recipeId, srv: +btn.dataset.srv }};
+          const card = document.querySelector('.pk-open[data-meal="' + meal + '"]');
+          card.querySelector('.pk-emoji').textContent = btn.dataset.emoji;
+          card.querySelector('.pk-name').textContent = btn.dataset.name;
+          card.querySelector('.pk-name').style.color = '#1C1917';
+          card.style.border = '1px solid #E7E5E4'; card.style.background = 'white';
+          showSrv(meal);
+        }}
+        function showSrv(meal) {{
+          const box = document.querySelector('.pk-srv[data-meal="' + meal + '"]'), p = picks[meal];
+          box.style.display = 'flex'; box.querySelector('.pk-n').textContent = p.srv;
+          const n = Math.max(1, Math.ceil(p.srv / PER));
+          box.querySelector('.pk-covers').textContent = 'covers ' + n + ' ' + meal + (n === 1 ? '' : (meal === 'lunch' ? 'es' : 's'));
+          // Offer the batch size that covers every open meal from its first day on.
+          const first = meal === 'lunch' ? addDays(prepDate, 1) : prepDate;
+          const open = OPEN[meal].filter(d => d >= first).length;
+          const all = document.querySelector('.pk-all[data-meal="' + meal + '"]');
+          if (open > n) {{ all.style.display = ''; all.dataset.srv = open * PER;
+            all.textContent = 'Make ' + open * PER + ' to cover all ' + open + ' ' + (meal === 'lunch' ? 'lunches' : 'dinners')
+              + (open > 4 ? ' (freeze the last few)' : ''); }}
+          else all.style.display = 'none';
+        }}
+        document.querySelectorAll('.pd-chip').forEach(b => b.addEventListener('click', () => {{
+          prepDate = b.dataset.date;
+          document.querySelectorAll('.pd-chip').forEach(x => {{ const on = x === b;
+            x.style.background = on ? '#B45309' : 'white'; x.style.color = on ? 'white' : ''; x.style.borderColor = on ? '#B45309' : '#E7E5E4'; }});
+          Object.keys(picks).forEach(showSrv);
+        }}));
+        document.querySelectorAll('.pk-open').forEach(b => b.addEventListener('click', () =>
+          openPicker({{ mode: 'pick', meal: b.dataset.meal }}, b.dataset.meal === 'lunch' ? 'Recipe for lunches' : 'Recipe for dinners')));
+        document.querySelectorAll('.pk-all').forEach(b => b.addEventListener('click', () => {{
+          picks[b.dataset.meal].srv = +b.dataset.srv; showSrv(b.dataset.meal); }}));
+        document.querySelectorAll('.pk-srv').forEach(box => {{
+          const meal = box.dataset.meal;
+          box.querySelector('.pk-dec').addEventListener('click', () => {{ picks[meal].srv = Math.max(1, picks[meal].srv - 1); showSrv(meal); }});
+          box.querySelector('.pk-inc').addEventListener('click', () => {{ picks[meal].srv = Math.min(60, picks[meal].srv + 1); showSrv(meal); }});
+        }});
+        document.getElementById('ps-fill').addEventListener('click', async ev => {{
+          const msg = document.getElementById('ps-msg'), b = ev.currentTarget;
+          if (!picks.lunch && !picks.dinner) {{ msg.textContent = 'Choose a lunch or a dinner recipe first.'; return; }}
+          b.disabled = true; msg.textContent = '';
+          try {{
+            const r = await fetch('{PREFIX}/plan/prep', {{ method: 'POST', headers: {{ 'Content-Type': 'application/json' }},
+              body: JSON.stringify({{ prep_date: prepDate, end_date: PREP_END,
+                lunch_recipe_id: picks.lunch?.id ?? null, lunch_servings: picks.lunch?.srv ?? null,
+                dinner_recipe_id: picks.dinner?.id ?? null, dinner_servings: picks.dinner?.srv ?? null }}) }});
+            const d = await r.json().catch(() => ({{}}));
+            if (!r.ok) throw new Error(d.detail || ('Error ' + r.status));
+            location.reload();
+          }} catch (e) {{ msg.textContent = e.message; b.disabled = false; }}
         }});
 
         /* ----- Swipe-left actions (A) + long-press-to-drag (B) ----- */
@@ -3447,7 +3311,12 @@ def plan_page(
       }})();
       </script>
     """
-    return HTMLResponse(_shell("Plan", body, active="plan"))
+    resp = HTMLResponse(_shell("Plan", body, active="plan"))
+    if "mise_device" not in request.cookies:
+        resp.set_cookie("mise_device", device, max_age=5 * 365 * 86400, path="/",
+                        secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https",
+                        httponly=True, samesite="lax")
+    return resp
 
 
 # =============================================================================

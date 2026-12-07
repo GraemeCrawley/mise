@@ -17,7 +17,7 @@ def _seed(session):
 
 def test_every_recipe_list_gets_the_same_chips(client, session):
     _seed(session)
-    for url, list_id in [("/app/", "lib-list"), ("/app/plan", "swap-list"), ("/app/plan/session", "sh-list")]:
+    for url, list_id in [("/app/", "lib-list"), ("/app/plan", "swap-list")]:
         page = client.get(url).text
         assert f"data-rf='{list_id}'" in page, url
         for tag in ("Favourites", "Dessert", "Instant Pot"):
@@ -52,18 +52,18 @@ def test_shop_has_show_filter(client, session):
         assert f'data-show="{v}"' in page
 
 
-def test_gap_banner_goes_to_vote_and_add_picker_shows_votes(client, session):
-    from datetime import date, timedelta
-
+def test_add_picker_shows_votes(client, session):
     from mise.models import RecipeVote
+    from mise.services import votes, weekplan
+    from mise.services.reminders import household_today
     _seed(session)
     stew = session.query(Recipe).filter_by(name_english="Stew").one()
-    monday = date.today() - timedelta(days=date.today().weekday())
+    monday = votes.week_of(weekplan.planning_days(household_today(session))[1][0])
     session.add(RecipeVote(week=monday, device="a", recipe_id=stew.id))
     session.add(RecipeVote(week=monday, device="b", recipe_id=stew.id))
     session.commit()
-    page = client.get(f"/app/plan?start={monday.isoformat()}").text
-    assert "gap-link').href = '" in page and "/app/plan/session';" in page
+    page = client.get("/app/plan").text
+    assert "/app/plan?start=' + gaps[0].date" in page
     # Most-voted recipe leads the add picker, with its tally.
     swap = page[page.index("id='swap-list'") if "id='swap-list'" in page else page.index('id="swap-list"'):]
     assert swap.index("Stew") < swap.index("Pie")

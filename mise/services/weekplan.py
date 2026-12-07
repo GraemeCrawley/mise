@@ -50,19 +50,6 @@ def status_of(note: str | None) -> str | None:
     return "note"
 
 
-def set_status(db: Session, d: _date, meal: str, status: str) -> None:
-    """status: home (clears a note) | away | out | flex. Never touches a
-    meal that has a recipe in it."""
-    if status != "home" and status not in STATUS_TEXT:
-        raise ValueError(f"unknown status {status!r}")
-    note = planner_service._note_at(d, meal, db)
-    if note is not None:
-        db.delete(note)
-        db.flush()
-    if status != "home":
-        planner_service.add_note(d, meal, STATUS_TEXT[status], db)
-
-
 def default_prep_day(db: Session, days: list[_date]) -> _date:
     """First day whose dinner you're home for; else the first day."""
     view = planner_service.get_view(days[0], len(days), db)
