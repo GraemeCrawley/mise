@@ -50,3 +50,21 @@ def test_shop_has_show_filter(client, session):
     page = client.get("/app/shop").text
     for v in ("all", "todo", "got"):
         assert f'data-show="{v}"' in page
+
+
+def test_gap_banner_goes_to_vote_and_add_picker_shows_votes(client, session):
+    from datetime import date, timedelta
+
+    from mise.models import RecipeVote
+    _seed(session)
+    stew = session.query(Recipe).filter_by(name_english="Stew").one()
+    monday = date.today() - timedelta(days=date.today().weekday())
+    session.add(RecipeVote(week=monday, device="a", recipe_id=stew.id))
+    session.add(RecipeVote(week=monday, device="b", recipe_id=stew.id))
+    session.commit()
+    page = client.get(f"/app/plan?start={monday.isoformat()}").text
+    assert "gap-link').href = '" in page and "/app/plan/session';" in page
+    # Most-voted recipe leads the add picker, with its tally.
+    swap = page[page.index("id='swap-list'") if "id='swap-list'" in page else page.index('id="swap-list"'):]
+    assert swap.index("Stew") < swap.index("Pie")
+    assert "●● 2" in swap

@@ -694,7 +694,7 @@ def _shell(title: str, body: str, active: str = "library") -> str:
   </header>
   <!-- Unplanned meals in the next two days, filled in by the badge sync below. -->
   <div id="gap-banner" hidden class="max-w-2xl mx-auto px-5 pt-3">
-    <a id="gap-link" href="{PREFIX}/app/plan" style="display:flex;align-items:center;gap:0.6rem;background:#FEF3C7;border:1px solid #FCD34D;border-radius:0.9rem;padding:0.6rem 0.85rem;color:#78350F;font-size:0.875rem;">
+    <a id="gap-link" href="{PREFIX}/app/plan/session" style="display:flex;align-items:center;gap:0.6rem;background:#FEF3C7;border:1px solid #FCD34D;border-radius:0.9rem;padding:0.6rem 0.85rem;color:#78350F;font-size:0.875rem;">
       <span aria-hidden="true">🍽️</span>
       <span id="gap-text" style="flex:1;"></span>
       <span style="font-weight:600;white-space:nowrap;">Plan it →</span>
@@ -778,7 +778,8 @@ def _shell(title: str, body: str, active: str = "library") -> str:
           const parts = byDay.map(d => `${{d.day}}'s ${{d.meals.join(' and ')}}`);
           const list = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0];
           document.getElementById('gap-text').textContent = `${{list}} ${{gaps.length > 1 ? "aren't" : "isn't"}} planned`;
-          document.getElementById('gap-link').href = '{PREFIX}/app/plan?start=' + gaps[0].date;
+          // The planning session: the open meals, the vote, and a prep day in one place.
+          document.getElementById('gap-link').href = '{PREFIX}/app/plan/session';
         }};
         const syncBadge = () => fetch('{PREFIX}/push/badge', {{ credentials: 'include', redirect: 'manual' }})
           .then(r => r.ok ? r.json() : null)
@@ -2692,12 +2693,15 @@ def plan_page(
         """)
 
     # Reviewed recipes for the swap picker — same gate as the library.
-    pickable = db.exec(
+    # Most-voted first, as in the planning session's picker.
+    from mise.services import votes
+    pick_tally, _ = votes.tally(db, votes.week_of(start_date))
+    pickable = sorted(db.exec(
         select(Recipe)
         .where(Recipe.archived == False)  # noqa: E712
         .where(Recipe.reviewed_at.is_not(None))
         .order_by(Recipe.name_english)
-    ).all()
+    ).all(), key=lambda r: -pick_tally[r.id])
     pick_rows = "".join(
         f"<button type='button' class='swap-pick flex items-center gap-3 w-full px-3 py-2 border-b border-stone-100 last:border-0 hover:bg-stone-50 text-left' "
         f"data-recipe-id='{pr.id}' {_rf_attrs(pr)}>"
@@ -2705,6 +2709,7 @@ def plan_page(
         f"    {_recipe_emoji(pr.name_english or pr.name_original, pr.emoji)}"
         f"  </div>"
         f"  <span class='serif text-sm font-medium flex-1 truncate'>{_h(pr.display_title())}</span>"
+        f"  <span class='shrink-0 text-xs font-medium' style='color:#B45309'>{f'{_vote_dots(pick_tally[pr.id])} {pick_tally[pr.id]}' if pick_tally[pr.id] else ''}</span>"
         f"  <span class='text-stone-300 text-xs'>›</span>"
         f"</button>"
         for pr in pickable
@@ -2734,7 +2739,7 @@ def plan_page(
       {f'<div class="card p-8 text-center mt-6"><div class="serif text-2xl text-stone-400 italic mb-1">Nothing planned.</div><p class="text-sm text-stone-500 mt-2">Tap a recipe from the <a href="{PREFIX}/app/" class="text-amber-700 hover:underline">Library</a> and use Add to plan to start the week.</p></div>' if all(s.recipe_id is None and not s.note for d in view for s in d.slots) else ''}
 
       <a href="{PREFIX}/app/plan/session" class="mt-6 block card text-center py-4 serif italic text-lg hover:shadow-lg transition-shadow" style="background:#FFFBEB">
-        Plan the week →
+        Plan the week and vote →
       </a>
       <a href="{PREFIX}/app/shop" class="mt-3 block card text-center py-4 serif italic text-lg matte-emerald hover:shadow-lg transition-shadow">
         Build the shopping list →
