@@ -2810,7 +2810,7 @@ def plan_page(
               headers: {{ 'Content-Type': 'application/json' }},
               body: JSON.stringify({{ date: ctx.date, meal: ctx.meal, text }}),
             }});
-            if (!r.ok) {{ const d = await r.json(); throw new Error(d.detail || r.status); }}
+            if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); throw new Error(d.detail || ('error ' + r.status)); }}
             location.reload();
           }} catch (err) {{
             window.notify('Add failed: ' + err.message, {{tone:'error'}});
@@ -2884,7 +2884,7 @@ def plan_page(
                     to_date: btn.dataset.date, to_meal: btn.dataset.meal,
                   }}),
                 }});
-                if (!r.ok) {{ const d = await r.json(); throw new Error(d.detail || r.status); }}
+                if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); throw new Error(d.detail || ('error ' + r.status)); }}
                 location.reload();
               }} catch (e) {{
                 btn.disabled = false;
@@ -2918,8 +2918,8 @@ def plan_page(
           try {{
             const r = await fetch('{PREFIX}/plan/vote', {{ method: 'POST', headers: {{ 'Content-Type': 'application/json' }},
               body: JSON.stringify({{ week: VOTE_WEEK, recipe_id: +btn.dataset.recipeId }}) }});
-            const d = await r.json();
-            if (!r.ok) throw new Error(d.detail || r.status);
+            const d = await r.json().catch(() => ({{}}));
+            if (!r.ok) throw new Error(d.detail || "Couldn't save your vote. Try again.");
             swapView.querySelectorAll('.swap-pick').forEach(x => x.dataset.picked = d.mine.includes(+x.dataset.recipeId) ? '1' : '');
             voteChanged = true; paintTicks();
           }} catch (e) {{ window.notify(e.message, {{tone:'error'}}); }}
@@ -2941,7 +2941,7 @@ def plan_page(
                 headers: {{ 'Content-Type': 'application/json' }},
                 body: JSON.stringify(body),
               }});
-              if (!r.ok) {{ const d = await r.json(); throw new Error(d.detail || r.status); }}
+              if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); throw new Error(d.detail || ('error ' + r.status)); }}
               location.reload();
             }} catch (e) {{
               btn.disabled = false;
@@ -3137,7 +3137,7 @@ def plan_page(
                 to_date: toDate, to_meal: toMeal,
               }}),
             }});
-            if (!r.ok) {{ const d = await r.json(); throw new Error(d.detail || r.status); }}
+            if (!r.ok) {{ const d = await r.json().catch(() => ({{}})); throw new Error(d.detail || ('error ' + r.status)); }}
             location.reload();
           }} catch (e) {{
             window.notify('Move failed: ' + e.message, {{tone:'error'}});

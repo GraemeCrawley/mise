@@ -41,6 +41,12 @@ def _apply_sqlite_savepoint_workaround(engine: Engine) -> None:
         # from the pool inherits it.
         cur = dbapi_connection.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
+        # WAL: a page being read no longer blocks a write (in the default
+        # journal a vote failed with "database is locked" while other
+        # pages rendered). The hourly snapshot uses .backup(), WAL-safe.
+        if cur.execute("PRAGMA database_list").fetchone()[2]:  # file DB, not :memory:
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA busy_timeout=10000")
         cur.close()
 
     @event.listens_for(engine, "begin")
