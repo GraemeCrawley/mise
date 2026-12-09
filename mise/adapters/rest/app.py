@@ -1294,7 +1294,10 @@ def recipe_page(recipe_id: int, db: Session = Depends(get_session)) -> HTMLRespo
         }})();
       </script>
 
-      <h2 class="serif text-2xl font-medium tracking-tight mt-8 mb-2">Ingredients</h2>
+      <div class="flex items-baseline justify-between mt-8 mb-2">
+        <h2 class="serif text-2xl font-medium tracking-tight">Ingredients</h2>
+        {f'<a href="{PREFIX}/app/recipe/{r.id}/table" class="text-sm font-medium rounded-full px-3 py-1" style="background:#FEF3C7;color:#92400E">▦ Recipe table</a>' if sect_blocks else ''}
+      </div>
       {shop_summary}
       {''.join(sect_blocks) or '<p class="text-stone-400 italic text-sm">No ingredients filled in yet.</p>'}
 
@@ -1669,6 +1672,92 @@ def recipe_page(recipe_id: int, db: Session = Depends(get_session)) -> HTMLRespo
 # =============================================================================
 # Draft review
 # =============================================================================
+
+@router.get("/app/recipe/{recipe_id}/table", response_class=HTMLResponse)
+def recipe_table_page(recipe_id: int, db: Session = Depends(get_session)) -> HTMLResponse:
+    """The whole recipe as one table: ingredients down the left, each step a
+    box spanning what it combines (the Cooking for Engineers layout)."""
+    from mise.services import recipe_table
+    r = db.get(Recipe, recipe_id)
+    if r is None:
+        raise HTTPException(status_code=404)
+    flow = recipe_table.cached(db, r.id)
+    if flow is None:
+        table = f"""
+          <div id="rt-wait" class="card p-6 text-center mt-6">
+            <div class="serif text-xl italic text-stone-500">Working out the order…</div>
+            <p class="text-sm text-stone-500 mt-2">Claude is reading the steps to see what goes into what. This takes a few seconds, once per recipe.</p>
+            <p id="rt-err" class="text-sm mt-3" style="color:#B91C1C"></p>
+            <button type="button" id="rt-retry" hidden class="mt-3 rounded-xl px-4 py-2 text-sm font-medium" style="background:#FEF3C7;color:#92400E">Try again</button>
+          </div>
+          <script>
+          (function() {{
+            const err = document.getElementById('rt-err'), retry = document.getElementById('rt-retry');
+            async function go() {{
+              err.textContent = ''; retry.hidden = true;
+              try {{
+                const res = await fetch('{PREFIX}/app/recipe/{r.id}/table', {{ method: 'POST' }});
+                const d = await res.json().catch(() => ({{}}));
+                if (!res.ok) throw new Error(d.detail || "Couldn't build the table. Try again.");
+                location.reload();
+              }} catch (e) {{ err.textContent = e.message; retry.hidden = false; }}
+            }}
+            retry.addEventListener('click', go); go();
+          }})();
+          </script>"""
+    else:
+        ings = recipe_table.ingredients(db, r.id)
+        n_rows, n_cols, cells = recipe_table.layout(flow, ings)
+        by_row: dict[int, list[str]] = {i: [] for i in range(n_rows)}
+        for c in cells:
+            span = (f" rowspan='{c.rowspan}'" if c.rowspan > 1 else "") + (f" colspan='{c.colspan}'" if c.colspan > 1 else "")
+            if c.kind == "ingredient":
+                i = c.ingredient
+                qty = "" if (i.optional and i.qty == 0) else Measure.of(i.qty, i.unit, i.display_name).html("font-medium") + " "
+                by_row[c.row].append(f"<td class='rt-ing'{span}>{qty}{_h(i.display_name)}"
+                                     f"{f'<span class="text-stone-500">, {_h(i.prep_note)}</span>' if i.prep_note else ''}</td>")
+            elif c.kind == "step":
+                by_row[c.row].append(f"<td class='rt-step'{span}>{_h(c.text)}</td>")
+            else:
+                by_row[c.row].append(f"<td class='rt-gap'{span}></td>")
+        before = "".join(f"<tr><td class='rt-before' colspan='{n_cols + 1}'>{_h(b)}</td></tr>" for b in flow["before"])
+        rows = "".join(f"<tr>{''.join(by_row[i])}</tr>" for i in range(n_rows))
+        table = f"""
+          <div class="mt-6 card p-2" style="overflow-x:auto">
+            <table class="rt">{before}{rows}</table>
+          </div>
+          <p class="text-xs text-stone-400 mt-3">Read left to right: each box combines the rows it spans. Tap an amount to change units.</p>
+          <style>
+            .rt {{ border-collapse: collapse; width: 100%; font-size: 0.8rem; line-height: 1.25; }}
+            .rt td {{ border: 1.5px solid #D6D3D1; padding: 0.35rem 0.4rem; vertical-align: middle; }}
+            .rt-ing {{ min-width: 7.5rem; background: white; }}
+            .rt-step {{ text-align: center; background: #FFFBEB; color: #78350F; font-weight: 500; min-width: 3.5rem; max-width: 6rem; overflow-wrap: normal; word-break: normal; hyphens: manual; }}
+            .rt-gap {{ background: #FAF7F2; }}
+            .rt-before {{ text-align: center; background: #F5F5F4; color: #44403C; }}
+          </style>"""
+    body = f"""
+      <a href="{PREFIX}/app/recipe/{r.id}" class="text-sm text-stone-500 hover:text-stone-900">← {_h(r.display_title())}</a>
+      <div class="mt-4 mb-1 text-[10px] uppercase tracking-[0.25em] text-stone-400">Recipe table</div>
+      <h1 class="serif text-3xl font-medium tracking-tight leading-tight">{_h(r.display_title())}</h1>
+      {table}
+      <div style="height:6rem"></div>
+    """
+    return HTMLResponse(_shell(r.display_title(), body, active="library"))
+
+
+@router.post("/app/recipe/{recipe_id}/table")
+def recipe_table_build(recipe_id: int, db: Session = Depends(get_session)) -> dict:
+    from mise.services import recipe_table
+    if db.get(Recipe, recipe_id) is None:
+        raise HTTPException(status_code=404)
+    try:
+        recipe_table.build(db, recipe_id)
+        db.commit()
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    return {"ok": True}
+
 
 @router.get("/app/recipe/{recipe_id}/draft", response_class=HTMLResponse)
 def recipe_draft_page(recipe_id: int, db: Session = Depends(get_session)) -> HTMLResponse:

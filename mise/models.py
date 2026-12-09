@@ -309,6 +309,17 @@ class RecipeVote(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class RecipeFlow(SQLModel, table=True):
+    """Which step combines what, for the recipe-table view. Worked out once
+    by Claude and kept; `content_hash` covers the ingredients and steps, so
+    an edit makes it stale and the next view rebuilds it."""
+    recipe_id: int = Field(
+        sa_column=Column(Integer, ForeignKey("recipe.id", ondelete="CASCADE"), primary_key=True))
+    content_hash: str
+    flow: dict = Field(sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 # --- template -------------------------------------------------------------
 
 
