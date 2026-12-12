@@ -385,7 +385,7 @@ def cook_check(recipe_id: int, db: Session = Depends(get_session)) -> dict:
         .where(StepSection.recipe_id == recipe_id)
         .order_by(StepSection.order, Step.order)
     ).all()
-    rows = [(i.display_name, i.qty, i.unit) for i in ings if i.display_name != "unknown"]
+    rows = [(i.display_name, i.qty, i.unit, i.prep_note, i.alternatives_note) for i in ings if i.display_name != "unknown"]
     return {"steps": len(steps), "unmentioned": unmentioned([s.text for s in steps], rows)}
 
 

@@ -1031,7 +1031,7 @@ def recipe_page(recipe_id: int, db: Session = Depends(get_session)) -> HTMLRespo
         for i in ings:
             if i.display_name == "unknown":
                 continue
-            step_ings.append((i.display_name, i.qty, i.unit, i.prep_note))
+            step_ings.append((i.display_name, i.qty, i.unit, i.prep_note, i.alternatives_note))
             qty = ""
             if not (i.optional and i.qty == 0):
                 # data-qty + data-unit drive the serving-scaler JS: when

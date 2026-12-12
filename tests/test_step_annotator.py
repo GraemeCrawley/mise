@@ -159,3 +159,17 @@ def test_unmentioned_lists_ingredients_no_step_covers():
 def test_name_with_leading_comma_descriptors():
     ings = [("boneless, skinless chicken thighs", 2, "lb")]
     assert _hits("Add the chicken thighs", ings) == [("Add the chicken thighs", [(2.0, "lb")])]
+
+
+def test_alternative_names_count_as_the_ingredient():
+    # "2 Tbsp tamari, (or low-sodium soy sauce, or Worcestershire sauce)" — the
+    # step uses an alternative, which is still this ingredient.
+    from mise.services.step_annotator import unmentioned
+    rows = [("tamari", 2, "tbsp", None, "or low-sodium soy sauce, or Worcestershire sauce"),
+            ("mashed potatoes", 0, "ea", None, "or polenta")]
+    step = "Pour in 2 Tbsp low-sodium soy sauce and stir."
+    assert [m.keys for m in find_mentions(step, rows, keep_written=True)] == [(("tamari",),)]
+    assert unmentioned([step], rows) == []
+    assert unmentioned(["Add the Worcestershire sauce."], rows[:1]) == []
+    # A bare generic word from an alternative ("sauce") still isn't enough.
+    assert unmentioned(["Stir in the sauce."], rows[:1]) == ["tamari"]

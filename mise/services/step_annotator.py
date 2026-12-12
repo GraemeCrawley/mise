@@ -103,9 +103,20 @@ def _clean_prep(prep: str | None) -> str:
     return p
 
 
+def _alternatives(note: str | None) -> list[tuple[str, ...]]:
+    """"or low-sodium soy sauce, or Worcestershire sauce" → each alternative's
+    stems. A step that uses one of these is still talking about the row."""
+    out = []
+    for piece in re.split(r",|\bor\b", re.sub(r"\(.*?\)", " ", note or ""), flags=re.I):
+        stems = _name_stems(piece)
+        if stems and not all(t in _WEAK for t in stems):
+            out.append(stems)
+    return out
+
+
 def find_mentions(text: str, ingredients: list[tuple], *, keep_written: bool = False) -> list[Mention]:
-    """`ingredients` is (display_name, qty, unit[, prep_note]) per row.
-    Returns the first mention of each ingredient in `text`, in order."""
+    """`ingredients` is (display_name, qty, unit[, prep_note[, alternatives_note]])
+    per row. Returns the first mention of each ingredient in `text`, in order."""
     # Same-named rows collapse into one entry carrying every quantity.
     entries: dict[tuple[str, ...], list[tuple[float, str]]] = {}
     preps: dict[tuple[str, ...], list[str]] = {}
@@ -143,6 +154,14 @@ def find_mentions(text: str, ingredients: list[tuple], *, keep_written: bool = F
     for syn, target in _SYNONYMS.items():
         if target in entries:
             phrases[syn] = (target,)
+    # Alternatives written on the row name it in full — unless another row
+    # actually is that ingredient.
+    for row in ingredients:
+        stems = _name_stems(row[0] or "")
+        if stems in entries and len(row) > 4:
+            for alt in _alternatives(row[4]):
+                if alt not in entries:
+                    phrases[alt] = (stems,)
     if not phrases:
         return []
     longest = max(len(p) for p in phrases)
