@@ -173,3 +173,13 @@ def test_alternative_names_count_as_the_ingredient():
     assert unmentioned(["Add the Worcestershire sauce."], rows[:1]) == []
     # A bare generic word from an alternative ("sauce") still isn't enough.
     assert unmentioned(["Stir in the sauce."], rows[:1]) == ["tamari"]
+
+
+def test_bare_word_is_not_the_broth_or_stock_it_modifies():
+    # "beef" is the roast, not the beef broth, when the recipe has both.
+    rows = [("beef chuck roast", 3.5, "lb"), ("beef broth", 2, "cup")]
+    got = _hits("Bring the beef to room temperature. Allow the chuck roast to sit out.", rows)
+    assert all(parts != [(2.0, "cup")] for _, parts in got)
+    assert _hits("Brown the beef.", rows) == [("Brown the beef", [(3.5, "lb")])]
+    # The head word still finds it: "the broth" is the beef broth.
+    assert _hits("Pour in the broth.", rows) == [("Pour in the broth", [(2.0, "cup")])]

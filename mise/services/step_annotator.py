@@ -51,6 +51,10 @@ _HEADS = frozenset(_stem(w) for w in """
 
 
 
+# "beef broth", "chicken stock": the bare meat word means the meat.
+_BROTHS = frozenset(_stem(w) for w in "broth stock bouillon".split())
+
+
 # Same thing, different words: step phrase -> ingredient name.
 _SYNONYMS = {
     tuple(_stem(w) for w in a.split()): tuple(_stem(w) for w in b.split())
@@ -200,11 +204,15 @@ def find_mentions(text: str, ingredients: list[tuple], *, keep_written: bool = F
     seen: set[tuple[str, ...]] = set()
     for i, n, phrase, owners in spans:
         cands = owners
-        if len(owners) > 1:
+        if phrase in partial and len(owners) > 1:
+            # Shared modifier: "beef" with a beef roast and beef broth is the
+            # roast — the broth needs its own word.
+            cands = tuple(o for o in cands if _head(o) not in _BROTHS or _head(o) in phrase) or cands
+        if len(cands) > 1:
             # A shared word means the ingredients it's the main noun of:
             # "rice" is the short-grain rice, not the rice vinegar.
-            cands = tuple(o for o in owners if _head(o) == phrase[-1]) \
-                or tuple(o for o in owners if o not in claimed)
+            cands = tuple(o for o in cands if _head(o) == phrase[-1]) \
+                or tuple(o for o in cands if o not in claimed) or cands
         if not cands:
             continue
         last = text[tokens[i + n - 1][0]:tokens[i + n - 1][1]].lower()
