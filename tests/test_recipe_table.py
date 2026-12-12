@@ -98,3 +98,17 @@ def test_page_builds_once_then_goes_stale_on_edit(client, session, monkeypatch):
 
     step = session.query(Step).first(); step.text = "Beat the butter and sugar."; session.add(step); session.commit()
     assert "Working out the order" in client.get(f"/app/recipe/{r.id}/table").text
+
+
+def test_branch_cooked_first_sits_on_top():
+    # Braise: the beef is browned (s1) before the aromatics (s2), and joins
+    # them later listed second — it should still be drawn above them.
+    flow = {"before": [], "steps": [
+        {"id": "s1", "action": "brown", "inputs": ["i3"]},
+        {"id": "s2", "action": "sauté", "inputs": ["i1", "i2"]},
+        {"id": "s3", "action": "braise", "inputs": ["s2", "s1"]},
+    ]}
+    ings = _ings()[:3]
+    _, _, cells = recipe_table.layout(flow, ings)
+    order = [c.ingredient.display_name for c in sorted(cells, key=lambda c: c.row) if c.kind == "ingredient"]
+    assert order == ["vanilla", "butter", "sugar"]

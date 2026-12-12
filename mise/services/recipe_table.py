@@ -28,7 +28,7 @@ from mise.services.measure import Measure
 
 log = logging.getLogger("mise.recipe_table")
 
-FLOW_VERSION = "1"  # bump to rebuild every stored flow
+FLOW_VERSION = "2"  # bump to rebuild every stored flow
 
 _SCHEMA = {
     "type": "object",
@@ -61,6 +61,7 @@ Return:
   - Use every ingredient exactly once, in the step where it first goes in. Garnishes and serve-with items go in the last step.
   - Use every step's result exactly once as an input of a later step, except the last step, which is the finished dish.
   - Separate preparations (a sauce, a marinade) are separate branches that join later.
+  - Same pan carries over: if a step cooks in the fat, juices or browned bits an earlier step left in the pan (sauté onions in the beef drippings), that earlier step is an input — even when its food was set aside and comes back later. Say so in the action ("sauté in drippings 3-4 min"), and don't add a separate "return" step for it.
   - action: 1-5 words, lowercase, with any time or temperature that matters ("melt", "whisk", "simmer 20 min", "bake 350°F 30-40 min", "fold in"). Merge trivial consecutive actions on the same thing.
 """
 
@@ -196,6 +197,18 @@ def layout(flow: dict, ingredients: list[Ingredient]) -> tuple[int, int, list[Ce
             height[ref] = 1 + max(h(c) for c in steps[ref]["inputs"])
         return height[ref]
 
+    # Draw the branch that's cooked first on top: a step's inputs go in
+    # order of the earliest step inside them; plain ingredients after.
+    index = {s["id"]: n for n, s in enumerate(flow["steps"])}
+    first: dict[str, float] = {}
+
+    def earliest(ref: str) -> float:
+        if ref.startswith("i"):
+            return float("inf")
+        if ref not in first:
+            first[ref] = min([index[ref]] + [earliest(c) for c in steps[ref]["inputs"]])
+        return first[ref]
+
     cells: list[Cell] = []
     row = 0
 
@@ -206,7 +219,7 @@ def layout(flow: dict, ingredients: list[Ingredient]) -> tuple[int, int, list[Ce
             row += 1
             return row - 1, 1
         start, n = row, 0
-        for c in steps[ref]["inputs"]:
+        for c in sorted(steps[ref]["inputs"], key=earliest):
             c_start, c_n = place(c)
             gap = h(ref) - 1 - h(c)
             if gap > 0:
