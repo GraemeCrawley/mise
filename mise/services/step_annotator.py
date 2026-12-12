@@ -41,7 +41,12 @@ _WEAK = frozenset(_stem(w) for w in """
 
 # A quantity already written just before the mention ("2 eggs",
 # "1 cup of rice") makes the bracket redundant.
-_QTY_BEFORE_RE = re.compile(r"[\d¼½¾⅓⅔⅛][\d/.,-]*\s*(?:[A-Za-z.]+\s+)?(?:(?:of|each)\s+)?$")
+# Up to two words between ("4 cloves chopped garlic"), but not a joiner
+# ("1 onion and garlic": the 1 is the onion's) or a sentence end
+# ("5 minutes. Add garlic").
+_QTY_BEFORE_RE = re.compile(
+    r"[\d¼½¾⅓⅔⅛][\d/.,-]*\s*(?:[A-Za-z.]+\s+|(?!(?:and|or|with|then|plus)\b)[A-Za-z]+\s+"
+    r"(?!(?:and|or|with|then|plus)\b)[A-Za-z]+\s+)?(?:(?:of|each)\s+)?$", re.I)
 
 # Food "head" nouns: "<partial> oil" is an oil, not the partial's ingredient.
 _HEADS = frozenset(_stem(w) for w in """

@@ -1350,7 +1350,11 @@ def recipe_page(recipe_id: int, db: Session = Depends(get_session)) -> HTMLRespo
         body.cook-mode .method-step {{ padding: 1rem 1.25rem; }}
         body.cook-mode .step-n {{ font-size: 2.25rem; }}
         /* Inline ingredient quantities — cook mode only. */
-        .step-qty {{ display: none; color: #b45309; font-weight: 500; white-space: nowrap; }}
+        /* The bracket may wrap (a long prep note would push the card off
+           screen); just the amount itself stays on one line. */
+        .step-text {{ min-width: 0; overflow-wrap: break-word; }}
+        .step-qty {{ display: none; color: #b45309; font-weight: 500; }}
+        .step-qty .ing-qty {{ white-space: nowrap; }}
         body.cook-mode .step-qty {{ display: inline; }}
         body.cook-mode .ingredient-row, body.cook-mode #ing-list .ing-row {{ padding: 0.7rem 1rem; font-size: 1.15rem; }}
         .timer-chip {{

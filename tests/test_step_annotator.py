@@ -183,3 +183,11 @@ def test_bare_word_is_not_the_broth_or_stock_it_modifies():
     assert _hits("Brown the beef.", rows) == [("Brown the beef", [(3.5, "lb")])]
     # The head word still finds it: "the broth" is the beef broth.
     assert _hits("Pour in the broth.", rows) == [("Pour in the broth", [(2.0, "cup")])]
+
+
+def test_amount_written_with_a_unit_and_a_prep_word_needs_no_bracket():
+    ings = [("garlic", 4, "clove"), ("onion", 1, "ea")]
+    assert _hits("Add 4 cloves chopped garlic, then cook", ings) == []
+    # "1 onion and garlic": the 1 is the onion's, garlic still needs its amount.
+    assert _hits("Add 1 onion and garlic", ings) == [("Add 1 onion and garlic", [(4.0, "clove")])]
+    assert _hits("Cook about 5 minutes. Add garlic", ings) == [("Cook about 5 minutes. Add garlic", [(4.0, "clove")])]
