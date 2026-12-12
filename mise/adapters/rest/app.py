@@ -1229,10 +1229,10 @@ def recipe_page(recipe_id: int, db: Session = Depends(get_session)) -> HTMLRespo
         </div>
         {metric((r.total_minutes or '–'), 'Total')}
         <div class="card p-2 text-center" id="serves-tile">
-          <div class="flex items-center justify-center gap-0.5">
-            <button type="button" id="srv-dec" class="text-stone-500 hover:text-stone-900 w-7 h-7 leading-none text-lg" aria-label="Fewer servings">−</button>
-            <span id="srv-val" class="serif text-xl font-medium tabular-nums min-w-[1.5rem]">{r.servings or '–'}</span>
-            <button type="button" id="srv-inc" class="text-stone-500 hover:text-stone-900 w-7 h-7 leading-none text-lg" aria-label="More servings">+</button>
+          <div class="flex items-center justify-center" style="gap:0">
+            <button type="button" id="srv-dec" class="text-stone-500 hover:text-stone-900 h-7 leading-none text-lg" style="width:1.25rem;flex-shrink:0" aria-label="Fewer servings">−</button>
+            <span id="srv-val" class="serif text-xl font-medium tabular-nums" style="white-space:nowrap;min-width:1.5rem">{r.servings or '–'}</span>
+            <button type="button" id="srv-inc" class="text-stone-500 hover:text-stone-900 h-7 leading-none text-lg" style="width:1.25rem;flex-shrink:0" aria-label="More servings">+</button>
           </div>
           <div class="text-[11px] text-stone-500 -mt-0.5 uppercase tracking-wider">Serves</div>
         </div>
