@@ -31,3 +31,14 @@ def test_inline_scripts_parse(client, session, monkeypatch, tmp_path):
             f.write_text(js)
             r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
             assert r.returncode == 0, f"{url} script #{n}: {r.stderr[:400]}"
+
+
+def test_shop_list_offers_undo(client, session):
+    session.add(Household(id=1, name="Test"))
+    session.commit()
+    client.post("/app/extras", json={"name": "Walnuts", "category": "Pantry"})
+    html = client.get("/app/shop").text
+    assert "offerUndo(" in html and "mise:shop-undo-reset" in html
+    # Undo re-adds a removed extra, so the row carries what it needs.
+    assert "data-cat='Pantry'" in html
+    assert "toast-action" in client.get("/app/").text  # shared notify() supports an action

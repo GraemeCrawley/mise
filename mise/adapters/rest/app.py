@@ -477,6 +477,10 @@ _DIALOGS_HTML = """
   .toast.is-shown { opacity: 1; transform: translateY(0); }
   .toast.tone-error   { background: #7f1d1d; }
   .toast.tone-success { background: #065f46; }
+  .toast-action {
+    margin-left: 0.75rem; padding: 0.15rem 0.1rem; background: none; border: none;
+    color: #fcd34d; font: inherit; font-weight: 700; cursor: pointer;
+  }
 </style>
 <script>
   // window.askConfirm({message, sub?, okLabel?, cancelLabel?, danger?})
@@ -514,27 +518,42 @@ _DIALOGS_HTML = """
     });
   };
 
-  // window.notify(message, {tone, duration}) — toast replacement for
-  // alert(). Non-blocking, auto-dismisses.
+  // window.notify(message, {tone, duration, action: {label, run}, slot}) —
+  // toast replacement for alert(). Non-blocking, auto-dismisses. `action`
+  // adds a button (e.g. Undo); a toast with the same `slot` replaces the
+  // previous one instead of stacking.
   window.notify = function(message, opts) {
     opts = opts || {};
     const tone = opts.tone || 'info';
-    const duration = opts.duration || (tone === 'error' ? 3600 : 2200);
+    const duration = opts.duration || (opts.action ? 5000 : tone === 'error' ? 3600 : 2200);
     let stack = document.getElementById('toast-stack');
     if (!stack) {
       stack = document.createElement('div');
       stack.id = 'toast-stack';
       document.body.appendChild(stack);
     }
+    if (opts.slot) stack.querySelectorAll('.toast').forEach(o => { if (o.dataset.slot === opts.slot) o.remove(); });
     const t = document.createElement('div');
     t.className = 'toast tone-' + tone;
-    t.textContent = message;
-    stack.appendChild(t);
-    requestAnimationFrame(() => t.classList.add('is-shown'));
-    setTimeout(() => {
+    if (opts.slot) t.dataset.slot = opts.slot;
+    const dismiss = () => {
       t.classList.remove('is-shown');
       setTimeout(() => t.remove(), 220);
-    }, duration);
+    };
+    const msg = document.createElement('span');
+    msg.textContent = message;
+    t.appendChild(msg);
+    if (opts.action) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'toast-action';
+      b.textContent = opts.action.label;
+      b.addEventListener('click', () => { dismiss(); opts.action.run(); });
+      t.appendChild(b);
+    }
+    stack.appendChild(t);
+    requestAnimationFrame(() => t.classList.add('is-shown'));
+    setTimeout(dismiss, duration);
   };
 </script>
 """
@@ -4384,7 +4403,7 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
         chk = "checked" if e.checked else ""
         struck = "line-through text-stone-400" if e.checked else ""
         return (
-            f"<div class='extras-row flex items-center gap-4 px-4 py-3 border-b border-stone-100 last:border-0' data-id='{e.id}'>"
+            f"<div class='extras-row flex items-center gap-4 px-4 py-3 border-b border-stone-100 last:border-0' data-id='{e.id}' data-cat='{_h(e.category or "")}'>"
             f"  <input type='checkbox' class='ex-check h-5 w-5 accent-amber-700 cursor-pointer shrink-0' {chk}>"
             f"  <span class='ex-qty serif text-base font-medium w-24 text-right text-stone-700 tabular-nums shrink-0'>{_h(e.qty or '')}</span>"
             f"  <span class='ex-name text-base flex-1 leading-snug {struck}'>{_h(e.name)}</span>"
@@ -4626,6 +4645,29 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
           try {{ const v = localStorage.getItem('mise:shop-show'); if (v) set(v); }} catch (e) {{}}
         }})();
 
+        // One Undo at a time: each new action's toast replaces the last.
+        let undoing = false;
+        function offerUndo(message, run) {{
+          window.notify(message, {{ action: {{ label: 'Undo', run }}, slot: 'shop-undo' }});
+        }}
+        (function() {{
+          let keys = null;
+          try {{ keys = JSON.parse(sessionStorage.getItem('mise:shop-undo-reset') || 'null');
+                 sessionStorage.removeItem('mise:shop-undo-reset'); }} catch (e) {{}}
+          if (!keys || !keys.length) return;
+          // After the reload: wait for the shell's notify() to exist.
+          document.addEventListener('DOMContentLoaded', () => offerUndo('List reset', async () => {{
+            for (const item_key of keys) {{
+              await fetch('{PREFIX}/app/shop/check', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify({{ item_key, checked: true }}),
+              }});
+            }}
+            location.reload();
+          }}));
+        }})();
+
         // "Reset" — wipe all check-offs for this week. Confirms first
         // (destructive-ish). The 3s sync poll will replicate this to
         // any other open device.
@@ -4639,9 +4681,12 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
               okLabel: 'Reset',
             }});
             if (!ok) return;
+            const was = [...new Set([...document.querySelectorAll('.shop-check:checked')]
+              .map(cb => cb.closest('.shop-row').dataset.key))];
             try {{
               const r = await fetch('{PREFIX}/app/shop/checks/clear', {{ method: 'POST' }});
               if (!r.ok) throw new Error('HTTP ' + r.status);
+              try {{ sessionStorage.setItem('mise:shop-undo-reset', JSON.stringify(was)); }} catch (e) {{}}
               location.reload();
             }} catch (e) {{
               window.notify('Reset failed: ' + e.message, {{tone:'error'}});
@@ -4853,6 +4898,7 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
             const key = row.dataset.key;
             const cb = row.querySelector('.shop-check');
             const wrap = row.closest('.shop-row-wrap');
+            const name = row.querySelector('.row-name').textContent.trim();
             const apply = () => {{
               row.querySelector('.row-qty').classList.toggle('line-through', cb.checked);
               row.querySelector('.row-qty').classList.toggle('text-stone-400', cb.checked);
@@ -4874,17 +4920,25 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
                 reorderShopRow(twin.closest('.shop-row-wrap'), cb.checked);
               }});
               updateAllProgress();
+              const quiet = undoing; undoing = false;
               try {{
-                await fetch('{PREFIX}/app/shop/check', {{
+                const r = await fetch('{PREFIX}/app/shop/check', {{
                   method: 'POST',
                   headers: {{ 'Content-Type': 'application/json' }},
                   body: JSON.stringify({{ item_key: key, checked: cb.checked }}),
                 }});
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                if (!quiet) offerUndo((cb.checked ? 'Got ' : 'Back on the list: ') + name, () => {{
+                  undoing = true;
+                  cb.checked = !cb.checked;
+                  cb.dispatchEvent(new Event('change'));
+                }});
               }} catch (e) {{
-                // Revert on network failure (SW will queue too if available).
+                // Revert on failure (SW will queue too if available).
                 cb.checked = !cb.checked; apply();
                 reorderShopRow(wrap, cb.checked);
                 updateAllProgress();
+                window.notify('Could not save that tick', {{tone:'error'}});
               }}
             }});
           }});
@@ -4959,31 +5013,47 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
             else window.notify('Add failed', {{tone:'error'}});
           }});
 
-          document.querySelectorAll('.extras-row').forEach(row => {{
+          // Ticking or ✕-ing an extra deletes it, so Undo adds it back.
+          function removeExtra(row) {{
             const id = row.dataset.id;
+            const item = {{
+              name: row.querySelector('.ex-name').textContent,
+              qty: row.querySelector('.ex-qty').textContent || null,
+              category: row.dataset.cat || null,
+            }};
+            row.style.transition = 'opacity 0.2s, transform 0.2s';
+            row.style.opacity = '0';
+            row.style.transform = 'translateX(40px)';
+            const back = () => {{
+              row.querySelector('.ex-check').checked = false;
+              row.style.opacity = ''; row.style.transform = '';
+            }};
+            fetch('{PREFIX}/app/extras/' + id, {{ method: 'DELETE' }}).then(r => {{
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              setTimeout(() => {{ row.remove(); updateAllProgress(); }}, 200);
+              offerUndo('Removed ' + item.name, async () => {{
+                const r2 = await fetch('{PREFIX}/app/extras', {{
+                  method: 'POST',
+                  headers: {{ 'Content-Type': 'application/json' }},
+                  body: JSON.stringify(item),
+                }});
+                if (r2.ok) location.reload();
+                else window.notify('Could not bring it back', {{tone:'error'}});
+              }});
+            }}).catch(e => {{
+              back();
+              window.notify('Failed to remove: ' + e.message, {{tone:'error'}});
+            }});
+          }}
+
+          document.querySelectorAll('.extras-row').forEach(row => {{
             const cb = row.querySelector('.ex-check');
             // Checking an extra DELETES it — extras are per-trip
             // ad-hocs; ticking off means "got it, don't need it
             // listed anymore". Matches the household's mental model (the
             // strike-through was confusing — she expected it to go).
-            cb.addEventListener('change', async () => {{
-              if (!cb.checked) return;
-              row.style.transition = 'opacity 0.2s, transform 0.2s';
-              row.style.opacity = '0';
-              row.style.transform = 'translateX(40px)';
-              try {{
-                await fetch('{PREFIX}/app/extras/' + id, {{ method: 'DELETE' }});
-                setTimeout(() => {{ row.remove(); updateAllProgress(); }}, 200);
-              }} catch (e) {{
-                cb.checked = false;
-                row.style.opacity = ''; row.style.transform = '';
-                window.notify('Failed to remove: ' + e.message, {{tone:'error'}});
-              }}
-            }});
-            row.querySelector('.ex-del').addEventListener('click', async () => {{
-              await fetch('{PREFIX}/app/extras/' + id, {{ method: 'DELETE' }});
-              row.remove();
-            }});
+            cb.addEventListener('change', () => {{ if (cb.checked) removeExtra(row); }});
+            row.querySelector('.ex-del').addEventListener('click', () => removeExtra(row));
           }});
         }})();
       </script>
