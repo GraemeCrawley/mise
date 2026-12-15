@@ -44,3 +44,16 @@ def test_longest_ingredient_name_wins_and_unknown_uses_water():
     assert density_for("gochujang") is None
     assert Measure.of(1, "cup", "gochujang").to("g").text() == "237 g"
     assert Measure.of(2, "ea", "eggs").density is None
+
+
+def test_amounts_inside_a_note_become_tappable():
+    from mise.services.measure import measured_html
+    out = measured_html("14 oz bag")
+    assert "class='measure measure-tap'" in out and "data-qty='14'" in out and "data-unit='oz'" in out
+    assert out.endswith(" bag")
+    assert "data-unit='ml'" in measured_html("1 (400 ml) can")
+    assert "data-unit='lb'" in measured_html("about 2 pounds")
+    # Not units, or not amounts: left as escaped text.
+    assert measured_html("cut into 1 inch pieces") == "cut into 1 inch pieces"
+    assert measured_html("goes great <b>") == "goes great &lt;b&gt;"
+    assert measured_html("a goat's milk") == "a goat&#x27;s milk"

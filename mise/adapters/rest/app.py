@@ -54,7 +54,7 @@ from mise.models import (
     StepSection,
 )
 from mise.services import planner as planner_service
-from mise.services.measure import Measure, combine, fmt_number, units_json
+from mise.services.measure import Measure, combine, fmt_number, measured_html, units_json
 from mise.services.llm_verify import VALID_CATEGORIES
 from mise.services.step_annotator import find_mentions
 from mise.services.shopping_aggregator import (
@@ -1057,7 +1057,7 @@ def recipe_page(recipe_id: int, db: Session = Depends(get_session)) -> HTMLRespo
                 # the user bumps the SERVES stepper, JS walks .ing-qty
                 # nodes and multiplies by the new factor in place.
                 qty = Measure.of(i.qty, i.unit, i.display_name).html("font-medium text-stone-900 ing-qty") + " "
-            prep = f", {_h(i.prep_note)}" if i.prep_note else ""
+            prep = f", {measured_html(i.prep_note, i.display_name)}" if i.prep_note else ""
             opt = " <span class='text-stone-400'>(optional)</span>" if i.optional else ""
             cat_pill = (
                 f"<span class='text-[10px] uppercase tracking-wider text-stone-400 shrink-0'>{_h(i.category)}</span>"
@@ -1738,7 +1738,7 @@ def recipe_table_page(recipe_id: int, db: Session = Depends(get_session)) -> HTM
                 i = c.ingredient
                 qty = "" if (i.optional and i.qty == 0) else Measure.of(i.qty, i.unit, i.display_name).html("font-medium") + " "
                 by_row[c.row].append(f"<td class='rt-ing'{span}>{qty}{_h(i.display_name)}"
-                                     f"{f'<span class="text-stone-500">, {_h(i.prep_note)}</span>' if i.prep_note else ''}</td>")
+                                     f"{f'<span class="text-stone-500">, {measured_html(i.prep_note, i.display_name)}</span>' if i.prep_note else ''}</td>")
             elif c.kind == "step":
                 by_row[c.row].append(f"<td class='rt-step'{span}>{_h(c.text)}</td>")
             else:

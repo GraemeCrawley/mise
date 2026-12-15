@@ -186,3 +186,23 @@ def combine(parts: list[Measure]) -> list[Measure]:
 
 def units_json() -> str:
     return json.dumps({"units": UNITS, "choices": CHOICES})
+
+
+_UNIT_WORDS = sorted({*UNITS, *_ALIASES} - {"L", "l", "g", "mL"}, key=len, reverse=True)
+_IN_TEXT_RE = re.compile(
+    r"(?<![\w.])(\d+(?:\.\d+)?)\s?(" + "|".join(re.escape(u) for u in _UNIT_WORDS) + r"|g|l|L|mL)\b",
+    re.I)
+
+
+def measured_html(text: str | None, ingredient: str | None = None) -> str:
+    """Escaped text with any "<number> <unit>" in it as a tappable Measure
+    ("14 oz bag", "1 (400 ml) can"). Not `.ing-qty`: a package size doesn't
+    change with servings."""
+    text = text or ""
+    out, pos = [], 0
+    for m in _IN_TEXT_RE.finditer(text):
+        out.append(html.escape(text[pos:m.start()]))
+        out.append(Measure.of(float(m.group(1)), normalize_unit(m.group(2)), ingredient).html(text=m.group(0)))
+        pos = m.end()
+    out.append(html.escape(text[pos:]))
+    return "".join(out)
