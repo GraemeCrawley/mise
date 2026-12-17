@@ -57,6 +57,7 @@ from mise.services import planner as planner_service
 from mise.services.measure import Measure, combine, fmt_number, measured_html, units_json
 from mise.services.llm_verify import VALID_CATEGORIES
 from mise.services.step_annotator import find_mentions
+from mise.services.reminders import household_today
 from mise.services.shopping_aggregator import (
     ShoppingItem,
     aggregate_for_sessions as _aggregate_for_sessions,
@@ -2353,9 +2354,9 @@ def plan_page(
         try:
             start_date = _Date.fromisoformat(start)
         except ValueError:
-            start_date = _Date.today()
+            start_date = household_today(db)
     else:
-        start_date = _Date.today()
+        start_date = household_today(db)
 
     # One extra day so the last card can still show "make tomorrow's lunch".
     view = planner_service.get_view(start_date, 8, db)
@@ -2373,6 +2374,7 @@ def plan_page(
         place_qs = f"&place={placing.id}&srv={srv}"
 
     day_blocks: list[str] = []
+    today_d = household_today(db)
     for d in view:
         slot_rows = []
         for s in d.slots:
@@ -2392,7 +2394,7 @@ def plan_page(
                 cell = _row_prompt("Add a meal")
                 actions = ""
             else:
-                emoji = _recipe_emoji(s.recipe_name)
+                emoji = _recipe_emoji(s.recipe_name, s.recipe_emoji)
                 color = _recipe_color(s.recipe_id)
                 thumb = _thumb(emoji, color)
                 is_lead = (s.position or 1) == 1 and (s.total_slots or 0) > 1
@@ -2503,7 +2505,7 @@ def plan_page(
                 f"</button>"
             )
 
-        is_today = d.date == _Date.today()
+        is_today = d.date == today_d
         today_badge = (
             " <span class='text-[10px] uppercase tracking-wider bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded-full'>Today</span>"
             if is_today else ""
@@ -2525,7 +2527,6 @@ def plan_page(
     import secrets
 
     from mise.services import votes, weekplan
-    from mise.services.reminders import household_today
     shown, prep_days = weekplan.planning_days(household_today(db))
     prep_end = shown[-1]
     prep_default = weekplan.default_prep_day(db, prep_days)
@@ -2611,7 +2612,7 @@ def plan_page(
 
     prev_iso = (start_date - _Td(days=7)).isoformat()
     next_iso = (start_date + _Td(days=7)).isoformat()
-    today_iso = _Date.today().isoformat()
+    today_iso = today_d.isoformat()
 
     body = f"""
       <div class="mb-1 text-[10px] uppercase tracking-[0.25em] text-stone-400">This week</div>
@@ -2759,7 +2760,7 @@ def plan_page(
           cursor: pointer;
         }}
         /* Style C — cream day card + white pill rows. (Picked from
-           /app/plan-styles after side-by-side tests.) The card is the
+           side-by-side tests.) The card is the
            tonal section, rows are inset white pills with their own
            rounded corners. */
         .plan-day {{
@@ -3176,7 +3177,7 @@ def plan_page(
         //   - horizontal swipe-left → reveal Swap + Delete buttons
         //   - long-press (300ms, no movement) → enter drag-to-move
         // Vertical scrolls pass through to the browser. Timing + threshold
-        // values picked from /app/plan-styles tuning (300ms, easy/40px).
+        // values picked from side-by-side tuning (300ms, easy/40px).
         const SWIPE_THRESHOLD = 40;
         const SWIPE_OFFSET = 160;
         const LONG_PRESS_MS = 300;
@@ -3442,754 +3443,6 @@ def plan_page(
 
 
 # =============================================================================
-# Plan-style exploration (test page)
-# =============================================================================
-
-def _demo_day_card(suffix: str, label: str, sub: str, badge: str = "") -> str:
-    """Self-contained day card with one empty slot + one swipeable cook
-    slot + one leftover. Used by /app/plan-styles to render the same
-    structure under 5 different scoped CSS treatments."""
-    return f"""
-      <div class="card py-4">
-        <div class="flex items-baseline justify-between mb-1.5 px-5">
-          <div class="flex items-baseline gap-2">
-            <span class="serif text-xl font-medium tracking-tight">{label}</span>
-            <span class="text-xs text-stone-400">{sub}</span>
-          </div>
-          {badge}
-        </div>
-        <button type="button" class="slot-add w-full flex items-center gap-3 px-5 py-2 border-b border-stone-100 last:border-0 drop-target text-left"
-                data-empty="1" data-date="demo-{suffix}" data-meal="brk">
-          <div class="shrink-0 w-10 h-10 rounded-lg border-2 border-dashed border-amber-300 flex items-center justify-center text-amber-700 text-lg font-medium drop-thumb">+</div>
-          <span class="text-[10px] uppercase tracking-[0.15em] text-stone-400 w-12 font-semibold shrink-0">brk</span>
-          <div class="flex-1 min-w-0"><span class="text-amber-800 serif italic text-base font-medium">Add a meal</span></div>
-          <span class="text-amber-400 shrink-0 text-lg leading-none">›</span>
-        </button>
-        <div class="swipe-row relative overflow-hidden border-b border-stone-100 last:border-0">
-          <div class="swipe-actions absolute right-0 top-0 bottom-0 flex items-stretch">
-            <button type="button" class="swipe-swap bg-amber-500 text-white px-4 text-sm font-medium">Swap</button>
-            <button type="button" class="swipe-del bg-rose-600 text-white px-4 text-sm font-medium">Delete</button>
-          </div>
-          <div class="swipe-row-inner flex items-center gap-3 px-5 py-2"
-               data-date="demo-{suffix}" data-meal="lun" data-recipe-name="Azorian Beef Stew" data-recipe-id="0">
-            <div class="shrink-0 w-10 h-10 rounded-lg matte-emerald flex items-center justify-center text-lg">🍲</div>
-            <span class="text-[10px] uppercase tracking-[0.15em] text-stone-400 w-12 font-semibold shrink-0">lun</span>
-            <div class="flex-1 min-w-0">
-              <div>
-                <span class="inline-block bg-amber-100 text-amber-900 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider mr-1">⚓ Leads</span>
-                <span class="serif text-lg font-medium">Azorian Beef Stew</span>
-                <div class="text-xs text-stone-400 mt-0.5">4 srv · fills 2 meals</div>
-              </div>
-            </div>
-            <button type="button" class="slot-actions text-stone-300 px-2 text-xl leading-none shrink-0" aria-label="Slot actions">···</button>
-          </div>
-        </div>
-        <div class="leftover-row flex items-center gap-3 px-5 py-2 border-b border-stone-100 last:border-0">
-          <div class="shrink-0 w-10 h-10 rounded-lg matte-emerald flex items-center justify-center text-lg">🍲</div>
-          <span class="text-[10px] uppercase tracking-[0.15em] text-stone-400 w-12 font-semibold shrink-0">din</span>
-          <div class="flex-1 min-w-0">
-            <div>
-              <span class="serif text-lg font-medium">Azorian Beef Stew</span>
-              <div class="text-xs text-stone-400 mt-0.5">leftover 2/2</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    """
-
-
-_PLAN_STYLES_CSS = """
-<style>
-  /* ----- Base swipe + drag CSS (mirrors plan_page) ---------------- */
-  /* Without these the action buttons sit visible on top of every row
-     because their default display: flex isn't gated to is-open. */
-  .swipe-row { background: #FAF7F2; }
-  .swipe-row-inner {
-    position: relative; z-index: 1;
-    background: #FAF7F2;
-    transition: transform 0.18s ease; will-change: transform;
-    touch-action: pan-y;
-    -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
-  }
-  .swipe-row-inner * { -webkit-touch-callout: none !important; -webkit-user-select: none; user-select: none; }
-  .swipe-row.is-swiping .swipe-row-inner { transition: none; }
-  .swipe-row.is-open .swipe-row-inner { transform: translateX(-160px); }
-  /* !important wins over the Tailwind .flex utility on the actions div
-     — otherwise both rules tie at (0,1,0) specificity and the cascade
-     order leaks a sliver of the Delete bg at every row's right edge. */
-  /* The actions track spans the FULL row width, sitting beneath the
-     inner (which has z-index: 1). Swap takes all the leftover space
-     to the LEFT of Delete — its amber bg extends under the recipe so
-     when the inner slides, the recipe's rounded right corner is
-     revealed against the amber. Delete stays at 80px on the right.
-     iOS Mail / iMessage swipe pattern: action bg fills behind the
-     content as the content slides off. */
-  .swipe-actions {
-    display: none !important;
-    left: 0 !important; right: 0 !important;
-    width: auto !important;
-    top: 1px !important; bottom: 1px !important;
-  }
-  /* Swap label sits at the right edge — centred text would land
-     under the recipe (invisible) now that the Swap area is wide. */
-  .swipe-actions > .swipe-swap {
-    flex: 1 1 auto; min-width: 0;
-    text-align: right; padding-right: 1.25rem;
-  }
-  .swipe-actions > .swipe-del  { flex: 0 0 80px; min-width: 0; }
-  .swipe-row.is-open .swipe-actions,
-  .swipe-row.is-swiping .swipe-actions { display: flex !important; }
-  body.is-dragging { overflow: hidden; }
-  .swipe-row.dragging .swipe-row-inner { opacity: 0.25; }
-  .swipe-row.dragging .swipe-actions { display: none !important; }
-  body.is-dragging .swipe-actions { display: none !important; }
-  body.is-dragging .drop-target { background: #fef3c7; outline: 1px dashed #f59e0b; outline-offset: -2px; transition: background 0.15s; }
-  body.is-dragging .drop-target.drop-hover { background: #fde68a; outline: 2px solid #d97706; outline-offset: -2px; }
-  /* white-space: nowrap prevents iOS from re-wrapping the chip into a
-     1-character-per-line column when the touch nears the viewport edge. */
-  .drag-chip {
-    position: fixed; z-index: 200; pointer-events: none;
-    background: white; color: #1c1917;
-    padding: 0.5rem 0.85rem; border-radius: 9999px;
-    box-shadow: 0 12px 32px -4px rgba(0,0,0,0.25), 0 0 0 2px #d97706;
-    font-family: 'Fraunces', Georgia, serif; font-weight: 500;
-    display: flex; align-items: center; gap: 0.5rem;
-    transform: translate(-50%, -120%);
-    font-size: 0.95rem;
-    white-space: nowrap;
-  }
-  /* Lock down text selection + iOS magnifier across the entire
-     plan-styles page. CSS alone isn't enough on iOS — the magnifier
-     (loupe) loop appears on any long-press even with user-select:none.
-     The JS handler below adds selectstart + contextmenu suppression
-     to actually kill it. */
-  html, body, body * {
-    -webkit-touch-callout: none !important;
-    -webkit-user-select: none !important;
-    user-select: none !important;
-    -webkit-tap-highlight-color: transparent;
-  }
-  .drag-chip .drag-chip-thumb {
-    width: 1.75rem; height: 1.75rem;
-    border-radius: 0.5rem;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 1.1rem;
-  }
-
-  /* ----- Per-style scoping -------------------------------------- */
-  /* Each .style-X scopes the day-card treatment so swiping a row in
-     style A doesn't affect the same structure in style B. Differences
-     live in the wrapper class; the underlying HTML is identical. */
-
-  /* ----- Style A: white rows, hairline dividers ------------------- */
-  /* Rows share the card's white bg — only the hairline + content
-     distinguishes them. Eliminates row-bg-vs-card-bg contrast
-     (= no visible square row corners). */
-  .style-a .swipe-row,
-  .style-a .swipe-row-inner { background: white; }
-
-  /* ----- Style B: cream pill rows inside white card --------------- */
-  /* Each row is its own rounded pill with its own corners — the
-     card's clipping is irrelevant because each row rounds itself.
-     We inset the rows via padding on the card, NOT margin on the
-     rows: rows have w-full (= 100%) and margins on top would push
-     the layout past the card's right edge, getting clipped. */
-  .style-b .card { padding-left: 0.5rem; padding-right: 0.5rem; padding-bottom: 0.5rem; }
-  .style-b .slot-add,
-  .style-b .swipe-row,
-  .style-b .leftover-row {
-    background: #FAF7F2;
-    border-radius: 0.875rem;
-    border-bottom: 0 !important;
-    margin: 0 0 0.375rem 0;
-  }
-  .style-b .swipe-row-inner { background: #FAF7F2; border-radius: 0.875rem; }
-  .style-b .swipe-row { overflow: hidden; }
-
-  /* ----- Style C: cream card + white pill rows ------------------- */
-  /* Inverted tonal sheet (Apple-list-style). Card is the tonal
-     section, rows are inset cards within it. */
-  .style-c .card { background: #FAF7F2; padding-left: 0.5rem; padding-right: 0.5rem; padding-bottom: 0.5rem; }
-  .style-c .slot-add,
-  .style-c .swipe-row,
-  .style-c .leftover-row {
-    background: white;
-    border-radius: 0.875rem;
-    border-bottom: 0 !important;
-    margin: 0 0 0.375rem 0;
-  }
-  .style-c .swipe-row-inner { background: white; border-radius: 0.875rem; }
-  .style-c .swipe-row { overflow: hidden; }
-
-  /* ----- Style D: no day card, flat list ------------------------- */
-  /* No card wrapper at all — day header floats above its rows. Rows
-     get hairlines that span the screen width. */
-  .style-d .card {
-    background: transparent !important; border: 0 !important;
-    box-shadow: none !important; border-radius: 0;
-    padding-left: 0; padding-right: 0; overflow: visible;
-  }
-  .style-d .swipe-row,
-  .style-d .swipe-row-inner { background: #FAF7F2; }
-
-  /* ----- Style G: Telegram-style — pills GROW with swipe ------- */
-  /* Like F (floating pills at right) but the pills' scale tracks the
-     swipe distance — they grow from 0 to 1 as the row slides past
-     SWIPE_OFFSET. Driven by --swipe-progress CSS variable, set on
-     the row by the touchmove JS handler. */
-  .style-g .card {
-    background: transparent !important; border: 0 !important;
-    box-shadow: none !important; border-radius: 0;
-    padding: 0; overflow: visible;
-  }
-  .style-g .card > div:first-child { padding: 0.25rem 0 0.5rem; }
-  .style-g .slot-add,
-  .style-g .swipe-row,
-  .style-g .leftover-row {
-    background: white;
-    border-radius: 1rem;
-    border-bottom: 0 !important;
-    margin: 0 0 0.5rem 0;
-    box-shadow: 0 1px 2px rgba(120,80,40,0.04), 0 4px 12px -8px rgba(120,80,40,0.10);
-    border: 1px solid #f5f0e8;
-  }
-  .style-g .swipe-row-inner { background: white; border-radius: 1rem; }
-  .style-g .swipe-row { overflow: hidden; }
-  .style-g .swipe-actions {
-    background: transparent !important;
-    border-radius: 0 !important;
-    overflow: visible !important;
-    top: 0 !important; bottom: 0 !important;
-    padding-right: 0.5rem;
-    gap: 0.5rem;
-    align-items: center;
-    justify-content: flex-end;
-  }
-  .style-g .swipe-actions > .swipe-swap,
-  .style-g .swipe-actions > .swipe-del {
-    flex: 0 0 44px !important;
-    width: 44px; height: 44px;
-    min-width: 0; padding: 0;
-    border-radius: 9999px;
-    font-size: 0;
-    position: relative;
-    box-shadow: 0 2px 6px -1px rgba(0,0,0,0.18);
-    /* Pills track the swipe distance. transform-origin: right means
-       they grow from where they're anchored (the row's right edge). */
-    transform: scale(var(--swipe-progress, 0));
-    transform-origin: right center;
-    transition: transform 0.18s ease;
-  }
-  .style-g .swipe-row.is-swiping .swipe-actions > .swipe-swap,
-  .style-g .swipe-row.is-swiping .swipe-actions > .swipe-del {
-    transition: none;  /* follow the finger directly mid-swipe */
-  }
-  .style-g .swipe-row.is-open { --swipe-progress: 1; }
-  .style-g .swipe-actions > .swipe-swap::after,
-  .style-g .swipe-actions > .swipe-del::after {
-    position: absolute; inset: 0;
-    display: flex; align-items: center; justify-content: center;
-    color: white; font-size: 18px;
-  }
-  .style-g .swipe-actions > .swipe-swap::after { content: '⇄'; font-weight: 700; }
-  .style-g .swipe-actions > .swipe-del::after  { content: '🗑'; font-size: 17px; }
-
-  /* ----- Style F: iMessage-style floating pill actions ---------- */
-  /* Two circular icon pills float in their own track to the right of
-     the row, with a transparent gap between them and the recipe
-     content. Mirrors iOS Messages: secondary (mute) on left, primary
-     (delete) on right; both fully rounded; no connected button block.
-     The row itself is a floating card like Style E. */
-  .style-f .card {
-    background: transparent !important; border: 0 !important;
-    box-shadow: none !important; border-radius: 0;
-    padding: 0; overflow: visible;
-  }
-  .style-f .card > div:first-child { padding: 0.25rem 0 0.5rem; }
-  .style-f .slot-add,
-  .style-f .swipe-row,
-  .style-f .leftover-row {
-    background: white;
-    border-radius: 1rem;
-    border-bottom: 0 !important;
-    margin: 0 0 0.5rem 0;
-    box-shadow: 0 1px 2px rgba(120,80,40,0.04), 0 4px 12px -8px rgba(120,80,40,0.10);
-    border: 1px solid #f5f0e8;
-  }
-  .style-f .swipe-row-inner { background: white; border-radius: 1rem; }
-  .style-f .swipe-row { overflow: hidden; }
-  /* iMessage-style action track: transparent container, pills hugging
-     the right edge with a gap from the recipe content. */
-  .style-f .swipe-actions {
-    background: transparent !important;
-    border-radius: 0 !important;
-    overflow: visible !important;
-    top: 0 !important; bottom: 0 !important;
-    padding-right: 0.5rem;
-    gap: 0.5rem;
-    align-items: center;
-    justify-content: flex-end;
-  }
-  /* Faithful iMessage: secondary (Swap) stays a small circle, primary
-     (Delete) ELONGATES horizontally with swipe progress. The pill is
-     wider than tall at full swipe — that's iMessage's tell. */
-  .style-f .swipe-actions > .swipe-swap {
-    flex: 0 0 36px !important;
-    width: 36px; height: 36px;
-    min-width: 0; padding: 0;
-    border-radius: 9999px;
-    font-size: 0;
-    position: relative;
-    box-shadow: 0 2px 6px -1px rgba(0,0,0,0.18);
-  }
-  .style-f .swipe-actions > .swipe-del {
-    flex: 0 0 auto !important;
-    /* Grows from 44px → ~96px wide as swipe progresses. Height fixed
-       at 44 so the shape transitions from circle → horizontal pill. */
-    width: calc(44px + var(--swipe-progress, 0) * 52px);
-    height: 44px;
-    min-width: 0; padding: 0;
-    border-radius: 9999px;
-    font-size: 0;
-    position: relative;
-    box-shadow: 0 2px 6px -1px rgba(0,0,0,0.18);
-    transition: width 0.18s ease;
-  }
-  .style-f .swipe-row.is-swiping .swipe-actions > .swipe-del { transition: none; }
-  .style-f .swipe-actions > .swipe-swap::after,
-  .style-f .swipe-actions > .swipe-del::after {
-    position: absolute; inset: 0;
-    display: flex; align-items: center; justify-content: center;
-    color: white; font-size: 18px;
-  }
-  .style-f .swipe-actions > .swipe-swap::after { content: '⇄'; font-weight: 700; font-size: 16px; }
-  .style-f .swipe-actions > .swipe-del::after  { content: '🗑'; font-size: 17px; }
-
-  /* ----- Style E: floating individual rows ---------------------- */
-  /* No day card; every row is its own elevated card. Heaviest visual
-     weight but each row is structurally independent — no nesting.
-     overflow visible on the card so the row shadows don't clip. */
-  .style-e .card {
-    background: transparent !important; border: 0 !important;
-    box-shadow: none !important; border-radius: 0;
-    padding: 0; overflow: visible;
-  }
-  .style-e .card > div:first-child { padding: 0.25rem 0 0.5rem; }
-  .style-e .slot-add,
-  .style-e .swipe-row,
-  .style-e .leftover-row {
-    background: white;
-    border-radius: 1rem;
-    border-bottom: 0 !important;
-    margin: 0 0 0.5rem 0;
-    box-shadow: 0 1px 2px rgba(120,80,40,0.04), 0 4px 12px -8px rgba(120,80,40,0.10);
-    border: 1px solid #f5f0e8;
-  }
-  .style-e .swipe-row-inner { background: white; border-radius: 1rem; }
-  .style-e .swipe-row { overflow: hidden; }
-
-  /* ---------- Add-a-meal treatment variations ---------- */
-  /* Three distinct add-a-meal looks, mixed across the 7 styles so the
-     test page surfaces variation in BOTH the swipe action AND the
-     empty-slot affordance. */
-
-  /* Variant α — SOLID amber thumb, bold (no italic). Used in B + E. */
-  .style-b .slot-add .drop-thumb,
-  .style-e .slot-add .drop-thumb {
-    border-style: solid !important;
-    border-color: #B45309 !important;
-    background: #F59E0B;
-    color: white;
-  }
-  .style-b .slot-add .text-amber-800,
-  .style-e .slot-add .text-amber-800 {
-    font-style: normal !important;
-    font-weight: 600;
-  }
-
-  /* Variant β — NO thumb, "+ Add a meal" inline, no chevron, centered.
-     Used in D + F. */
-  .style-d .slot-add .drop-thumb,
-  .style-f .slot-add .drop-thumb {
-    display: none;
-  }
-  .style-d .slot-add > span:last-child,
-  .style-f .slot-add > span:last-child {
-    display: none;
-  }
-  .style-d .slot-add .text-amber-800::before,
-  .style-f .slot-add .text-amber-800::before {
-    content: '+ ';
-    font-style: normal;
-    font-weight: 700;
-    margin-right: 2px;
-  }
-  .style-d .slot-add { justify-content: flex-start; }
-
-  /* Variant γ — Bigger thumb, ghosted "no meal" cue. Used in G. */
-  .style-g .slot-add { padding-top: 0.75rem; padding-bottom: 0.75rem; }
-  .style-g .slot-add .drop-thumb {
-    width: 2.75rem; height: 2.75rem;
-    border-color: #FCD34D !important;
-  }
-  .style-g .slot-add .text-amber-800 {
-    font-style: normal !important;
-    color: #78350F;
-    font-weight: 500;
-  }
-
-  /* Scoped picker pill */
-  .style-pick {
-    display: inline-flex; align-items: center; gap: 6px;
-    background: #FDE68A; color: #78350F;
-    border-radius: 9999px; padding: 4px 12px;
-    font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em;
-    font-weight: 600;
-  }
-
-  /* Dial controls (top of page) — let the tester tune timings + threshold
-     + haptic strength in-place without redeploying. */
-  .dials {
-    background: white; border: 1px solid #f5f0e8;
-    border-radius: 1rem; padding: 0.875rem 1rem;
-    box-shadow: 0 1px 2px rgba(120,80,40,0.04);
-  }
-  .dial { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
-  .dial:last-of-type { margin-bottom: 0; }
-  .dial-label {
-    font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em;
-    color: #57534e; font-weight: 600;
-    flex: 0 0 5.5rem;
-  }
-  .dial-buttons { display: flex; gap: 0.25rem; flex: 1; }
-  .dial-buttons > button {
-    flex: 1; padding: 6px 4px;
-    font-size: 11px; font-weight: 500;
-    border-radius: 0.5rem;
-    background: #f5f5f4; color: #44403c;
-    border: 1px solid transparent;
-    transition: background 0.1s, transform 0.06s;
-    white-space: nowrap; min-width: 0;
-  }
-  .dial-buttons > button.active {
-    background: #FDE68A; color: #78350F;
-    border-color: #F59E0B;
-  }
-  .dial-buttons > button:active { transform: scale(0.95); }
-</style>
-"""
-
-
-@router.get("/app/plan-styles", response_class=HTMLResponse)
-def plan_styles_page() -> HTMLResponse:
-    """Side-by-side row-treatment exploration. 5 styles, same DOM,
-    scoped CSS. Stubbed interactions — swipe + long-press-drag work
-    but don't hit the API. Lets the household pick a style on-device."""
-
-    styles = [
-        ("a", "Style A — White rows, hairlines",
-         "Rows blend with the white card. Only a 1px hairline + the content separates them. Most subtle."),
-        ("b", "Style B — Cream pill rows",
-         "Each row is its own rounded cream pill inside the white card. Pills have their own corners — square inner corners impossible by construction."),
-        ("c", "Style C — Cream card, white pill rows",
-         "Inverted: the card is the tonal sheet, rows are white pills inside it. Apple settings-list pattern."),
-        ("d", "Style D — Flat list, no day card",
-         "No day-card wrapper at all. Day header floats; rows span the full screen with hairlines."),
-        ("e", "Style E — Floating individual rows",
-         "Every row is its own elevated card. No nesting whatsoever — each row stands alone."),
-        ("f", "Style F — iMessage-style pill actions",
-         "Floating rows (like E), but swipe-left reveals two circular icon pills (⇄ swap, 🗑 delete) in their own track to the right of the row. Mirrors iOS Messages."),
-        ("g", "Style G — Telegram: pills grow with swipe",
-         "Like F, but the pills SCALE from 0→1 with swipe distance. Feels heavier — your finger is dragging the pills into existence, not just revealing them."),
-    ]
-
-    today_badge = '<span class="text-[10px] uppercase tracking-wider bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded-full">Today</span>'
-
-    sections = []
-    for slug, title, desc in styles:
-        sections.append(f"""
-          <section class="mt-8">
-            <div class="mb-3 px-1">
-              <span class="style-pick">{slug.upper()}</span>
-              <h2 class="serif text-2xl font-medium tracking-tight mt-2">{title}</h2>
-              <p class="text-sm text-stone-500 mt-1">{desc}</p>
-            </div>
-            <div class="style-{slug}">
-              {_demo_day_card(slug, "Saturday", "Jun 6", today_badge)}
-            </div>
-          </section>
-        """)
-
-    body = f"""
-      {_PLAN_STYLES_CSS}
-      <div class="mb-1 text-[10px] uppercase tracking-[0.25em] text-stone-400">Exploration</div>
-      <h1 class="serif text-4xl font-medium tracking-tight leading-none">Pick a <em class="text-stone-500">style</em>.</h1>
-      <p class="text-sm text-stone-500 mt-2">Same data, 7 different row treatments. Tap, swipe-left, and long-press on a row to see how it behaves in each. Actions are stubbed — nothing here mutates the real plan.</p>
-
-      <div class="dials mt-4">
-        <div class="dial">
-          <span class="dial-label">Hold time</span>
-          <div class="dial-buttons" data-set="hold">
-            <button data-val="300">300ms</button>
-            <button data-val="500" class="active">500ms</button>
-            <button data-val="800">800ms</button>
-            <button data-val="1200">1.2s</button>
-          </div>
-        </div>
-        <div class="dial">
-          <span class="dial-label">Swipe threshold</span>
-          <div class="dial-buttons" data-set="swipe">
-            <button data-val="40">Easy</button>
-            <button data-val="60" class="active">Medium</button>
-            <button data-val="90">Firm</button>
-          </div>
-        </div>
-        <div class="dial">
-          <span class="dial-label">Haptics</span>
-          <div class="dial-buttons" data-set="haptic">
-            <button data-val="0">Off</button>
-            <button data-val="8">Light</button>
-            <button data-val="15" class="active">Med</button>
-            <button data-val="30">Heavy</button>
-          </div>
-        </div>
-        <p class="text-[11px] text-stone-400 mt-2 leading-snug">Haptics need Android/desktop Chrome — iOS Safari ignores <code>navigator.vibrate</code>.</p>
-      </div>
-
-      <script>
-      (function() {{
-        document.querySelectorAll('.dial-buttons').forEach(group => {{
-          const setter = group.dataset.set;
-          group.querySelectorAll('button').forEach(btn => {{
-            btn.addEventListener('click', () => {{
-              group.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-              btn.classList.add('active');
-              const val = parseInt(btn.dataset.val, 10);
-              // The gesture IIFE below exposes setters on window.__planStyles.
-              const api = window.__planStyles;
-              if (!api) return;
-              if (setter === 'hold')   api.setHold(val);
-              if (setter === 'swipe')  api.setSwipe(val);
-              if (setter === 'haptic') api.setHaptic(val);
-              if (setter === 'haptic' && val > 0 && navigator.vibrate) {{
-                navigator.vibrate(val);  // immediate preview of the chosen strength
-              }}
-            }});
-          }});
-        }});
-      }})();
-      </script>
-
-      {''.join(sections)}
-
-      <div class="mt-12 mb-8 text-center">
-        <a href="{PREFIX}/app/plan" class="serif italic text-lg text-stone-500 hover:text-amber-800">← back to the real plan</a>
-      </div>
-
-      <script>
-      // Page-wide: kill iOS magnifier / loupe / context menu on
-      // long-press of any element. CSS user-select:none alone doesn't
-      // fully suppress the magnifier on iOS 17+; cancelling
-      // `selectstart` does. preventDefault on contextmenu kills the
-      // long-press callout for completeness.
-      document.addEventListener('selectstart', (e) => e.preventDefault());
-      document.addEventListener('contextmenu', (e) => e.preventDefault());
-
-      (function() {{
-        // Slimmed JS — just the gestures, no mutation calls. Lets
-        // the household *feel* how each style behaves under tap/swipe/drag
-        // without altering the real plan data. Several values below
-        // are mutable (let) so the dial controls at the top of the
-        // page can tune them live.
-        let SWIPE_THRESHOLD = 60;
-        const SWIPE_OFFSET = 160;
-        let LONG_PRESS_MS = 500;
-        let HAPTIC_LEVEL = 15;  // ms vibrate; 0 = off
-        const MOVE_TOLERANCE = 8;
-
-        // Expose setters so the dial buttons can mutate these.
-        window.__planStyles = {{
-          setHold(v) {{ LONG_PRESS_MS = v; }},
-          setSwipe(v) {{ SWIPE_THRESHOLD = v; }},
-          setHaptic(v) {{ HAPTIC_LEVEL = v; }},
-        }};
-
-        function buzz(scale = 1) {{
-          if (HAPTIC_LEVEL > 0) {{
-            try {{ navigator.vibrate?.(HAPTIC_LEVEL * scale); }} catch (e) {{}}
-          }}
-        }}
-        let openRow = null;
-        let dragChip = null;
-        let dragCtx = null;
-
-        function cancelDrag() {{
-          document.body.classList.remove('is-dragging');
-          document.querySelectorAll('.swipe-row.dragging').forEach(r => r.classList.remove('dragging'));
-          document.querySelectorAll('.drop-target.drop-hover').forEach(t => t.classList.remove('drop-hover'));
-          if (dragChip) {{ dragChip.remove(); dragChip = null; }}
-          dragCtx = null;
-        }}
-
-        function startDrag(row, x, y) {{
-          if (openRow) {{
-            openRow.classList.remove('is-open');
-            const oi = openRow.querySelector('.swipe-row-inner');
-            if (oi) oi.style.transform = '';
-            openRow = null;
-          }}
-          row.classList.remove('is-open');
-          const t = row.querySelector('.swipe-row-inner');
-          if (t) t.style.transform = '';
-          dragCtx = {{ row, recipeName: t.dataset.recipeName }};
-          row.classList.add('dragging');
-          document.body.classList.add('is-dragging');
-          dragChip = document.createElement('div');
-          dragChip.className = 'drag-chip';
-          const thumb = row.querySelector('.swipe-row-inner > div:first-child');
-          dragChip.innerHTML =
-            (thumb ? `<div class="drag-chip-thumb ${{thumb.className.match(/matte-\\w+/)?.[0] || ''}}">${{thumb.textContent.trim()}}</div>` : '')
-            + `<span>Move <em>${{dragCtx.recipeName}}</em></span>`;
-          document.body.appendChild(dragChip);
-          updateChip(x, y);
-          buzz(2);  // medium pulse on drag-armed
-        }}
-
-        function updateChip(x, y) {{
-          if (!dragChip) return;
-          dragChip.style.left = x + 'px';
-          dragChip.style.top = y + 'px';
-          dragChip.style.display = 'none';
-          const under = document.elementFromPoint(x, y);
-          dragChip.style.display = '';
-          const target = under ? under.closest('.drop-target') : null;
-          document.querySelectorAll('.drop-target.drop-hover').forEach(t => {{
-            if (t !== target) t.classList.remove('drop-hover');
-          }});
-          if (target) target.classList.add('drop-hover');
-        }}
-
-        document.querySelectorAll('.swipe-row').forEach(row => {{
-          const inner = row.querySelector('.swipe-row-inner');
-          let startX = 0, startY = 0, dragging = false, dx = 0;
-          let longPressTimer = null;
-          let longPressing = false;
-
-          inner.addEventListener('touchstart', (e) => {{
-            if (e.touches.length !== 1) return;
-            startX = e.touches[0].clientX;
-            startY = e.touches[0].clientY;
-            dragging = false;
-            dx = row.classList.contains('is-open') ? -SWIPE_OFFSET : 0;
-            longPressing = false;
-            longPressTimer = setTimeout(() => {{
-              longPressTimer = null;
-              longPressing = true;
-              startDrag(row, startX, startY);
-            }}, LONG_PRESS_MS);
-          }}, {{ passive: true }});
-
-          inner.addEventListener('touchmove', (e) => {{
-            const tx = e.touches[0].clientX;
-            const ty = e.touches[0].clientY;
-            const dxRaw = tx - startX;
-            const dyRaw = ty - startY;
-            if (longPressing) {{ e.preventDefault(); updateChip(tx, ty); return; }}
-            if (longPressTimer && (Math.abs(dxRaw) > MOVE_TOLERANCE || Math.abs(dyRaw) > MOVE_TOLERANCE)) {{
-              clearTimeout(longPressTimer);
-              longPressTimer = null;
-            }}
-            if (!dragging) {{
-              if (Math.abs(dyRaw) > 8 && Math.abs(dyRaw) > Math.abs(dxRaw)) return;
-              if (Math.abs(dxRaw) > 8) {{
-                dragging = true;
-                row.classList.add('is-swiping');
-                if (openRow && openRow !== row) {{
-                  openRow.classList.remove('is-open');
-                  openRow.querySelector('.swipe-row-inner').style.transform = '';
-                  openRow = null;
-                }}
-              }}
-            }}
-            if (dragging) {{
-              const base = row.classList.contains('is-open') ? -SWIPE_OFFSET : 0;
-              dx = Math.max(-SWIPE_OFFSET, Math.min(0, base + dxRaw));
-              inner.style.transform = `translateX(${{dx}}px)`;
-              // Style G reads this to scale the pills with the swipe.
-              row.style.setProperty('--swipe-progress', Math.abs(dx) / SWIPE_OFFSET);
-              e.preventDefault();
-            }}
-          }}, {{ passive: false }});
-
-          inner.addEventListener('touchend', () => {{
-            if (longPressing) {{ cancelDrag(); longPressing = false; return; }}
-            if (longPressTimer) {{ clearTimeout(longPressTimer); longPressTimer = null; }}
-            row.classList.remove('is-swiping');
-            if (!dragging) return;
-            if (dx <= -SWIPE_THRESHOLD) {{
-              row.classList.add('is-open');
-              inner.style.transform = '';
-              row.style.setProperty('--swipe-progress', 1);
-              openRow = row;
-              buzz(1);  // light pulse on lock-open
-            }} else {{
-              row.classList.remove('is-open');
-              inner.style.transform = '';
-              row.style.setProperty('--swipe-progress', 0);
-              if (openRow === row) openRow = null;
-            }}
-            dragging = false;
-          }});
-
-          inner.addEventListener('touchcancel', () => {{
-            if (longPressTimer) clearTimeout(longPressTimer);
-            longPressTimer = null;
-            if (longPressing) {{ cancelDrag(); longPressing = false; }}
-            row.classList.remove('is-swiping');
-          }});
-
-          inner.addEventListener('contextmenu', (e) => e.preventDefault());
-
-          document.addEventListener('click', (e) => {{
-            if (openRow === row && !row.contains(e.target)) {{
-              row.classList.remove('is-open');
-              openRow = null;
-            }}
-          }});
-
-          // Stub swap/delete — close the row, flash a hint.
-          const stub = (label) => {{
-            row.classList.remove('is-open');
-            openRow = null;
-            const hint = document.createElement('div');
-            hint.textContent = label + ' (demo, not wired)';
-            hint.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1c1917;color:#FAF7F2;padding:8px 14px;border-radius:9999px;font-size:13px;z-index:200;opacity:0;transition:opacity .15s';
-            document.body.appendChild(hint);
-            requestAnimationFrame(() => hint.style.opacity = '1');
-            setTimeout(() => {{ hint.style.opacity = '0'; setTimeout(() => hint.remove(), 200); }}, 1400);
-          }};
-          row.querySelector('.swipe-swap').addEventListener('click', () => stub('Swap'));
-          row.querySelector('.swipe-del').addEventListener('click', () => stub('Delete'));
-        }});
-
-        document.querySelectorAll('.slot-add').forEach(b => {{
-          b.addEventListener('click', (e) => {{ e.preventDefault(); }});
-        }});
-
-        // Cancel drag if user lifts finger outside any handler.
-        document.addEventListener('touchend', (e) => {{
-          if (dragCtx) {{
-            // No mutation in demo — just clean up.
-            cancelDrag();
-          }}
-        }});
-      }})();
-      </script>
-    """
-    return HTMLResponse(_shell("Plan styles", body, active="plan"))
-
-
-# =============================================================================
 # Shop
 # =============================================================================
 
@@ -4209,7 +3462,7 @@ def _shop_window_sessions(db: Session) -> list[CookingSession]:
     """Cook sessions the shopping list covers (today + 13 days), shopped
     or not. Shared by the shop page and the recipe page's have/need marks
     so both always agree on what "on the list" means."""
-    today = _Date.today()
+    today = household_today(db)
     return list(db.exec(
         select(CookingSession)
         .join(SlotAssignment, SlotAssignment.session_id == CookingSession.id)
@@ -4282,7 +3535,7 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
     `view=recipe` groups the same lines under each recipe instead of by
     aisle (ticks are shared: one line, shown under every recipe using it)."""
     by_recipe = view == "recipe"
-    today = _Date.today()
+    today = household_today(db)
     end = today + _Td(days=13)
 
     # Position==1 only — cook slots, not leftovers. A meal whose cook
@@ -5101,19 +4354,7 @@ def shop_checks_list(db: Session = Depends(get_session)) -> dict:
 
 
 def _current_week_sessions(db: Session) -> list[CookingSession]:
-    """All position-1 sessions in the current 2-week shopping window
-    — same query the shop page uses. Reused by the mark-shopped /
-    unmark endpoints below."""
-    today = _Date.today()
-    end = today + _Td(days=13)
-    return db.exec(
-        select(CookingSession)
-        .join(SlotAssignment, SlotAssignment.session_id == CookingSession.id)
-        .where(SlotAssignment.date >= today)
-        .where(SlotAssignment.date <= end)
-        .where(SlotAssignment.position == 1)
-        .distinct()
-    ).all()
+    return _shop_window_sessions(db)
 
 
 @router.post("/app/shop/sessions/mark-shopped")

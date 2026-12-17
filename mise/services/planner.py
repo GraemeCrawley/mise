@@ -42,6 +42,7 @@ class SlotView:
     servings_per_slot: int | None = None
     total_slots: int | None = None  # how many slots this session occupies
     note: str | None = None  # free-text entry (no recipe) — see PlanNote
+    recipe_emoji: str | None = None  # the recipe's own emoji, if set
 
 
 @dataclass
@@ -471,6 +472,7 @@ def get_view(start: _date, days: int, db: Session) -> list[DayView]:
                     date=d, meal=m,
                     recipe_id=recipe.id,
                     recipe_name=recipe.display_title(),
+                    recipe_emoji=recipe.emoji,
                     session_id=slot.session_id,
                     position=slot.position,
                     recipe_servings=eff_servings,

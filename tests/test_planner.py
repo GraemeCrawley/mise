@@ -627,3 +627,13 @@ def test_tick_from_before_a_meal_was_planned_does_not_count(client, session: Ses
     assert client.get("/app/shop/checks").json()["checked"] == ["milk|ea"]
     assert "Still to buy: 1 of 2" in client.get(f"/app/recipe/{a.id}").text
     assert session.exec(select(CookingSession)).first() is not None
+
+
+def test_plan_slot_uses_the_recipes_own_emoji(client, session: Session, household: Household) -> None:
+    from datetime import date as _d
+    r = _recipe(session, household.id, "Plain Soup", 2)
+    r.emoji = "🦄"
+    session.add(r)
+    place(r.id, _d.today(), "dinner", session)
+    session.commit()
+    assert "🦄" in client.get("/app/plan").text
