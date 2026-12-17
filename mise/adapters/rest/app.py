@@ -4220,12 +4220,31 @@ def _shop_window_sessions(db: Session) -> list[CookingSession]:
     ).all())
 
 
-def _shop_checked_keys(db: Session) -> set[str]:
-    return set(db.exec(
-        select(ShopCheck.item_key)
+def _shop_checked_keys(db: Session, items: list[ShoppingItem], sessions: list[CookingSession]) -> set[str]:
+    """Ticked lines that still count. A tick made before a meal needing
+    that line was planned is stale — last week's beef tick mustn't hide
+    this week's beef."""
+    def naive(t):
+        return t.replace(tzinfo=None) if t is not None else None
+    planned: dict[int, datetime] = {}
+    for s in sessions:
+        t = naive(s.created_at)
+        if t is not None and (s.recipe_id not in planned or t > planned[s.recipe_id]):
+            planned[s.recipe_id] = t
+    ticks = {k: naive(t) for k, t in db.exec(
+        select(ShopCheck.item_key, ShopCheck.checked_at)
         .where(ShopCheck.household_id == _household_id(db))
         .where(ShopCheck.list_key == "week")
-    ).all())
+    ).all()}
+    out: set[str] = set()
+    for it in items:
+        key = f"{it.canonical_name}|{it.unit}"
+        if key not in ticks:
+            continue
+        need = [planned[src.recipe_id] for src in it.sources if src.recipe_id in planned]
+        if ticks[key] is None or not need or ticks[key] >= max(need):
+            out.add(key)
+    return out
 
 
 def _recipe_have_map(recipe_id: int, db: Session) -> dict[int, bool] | None:
@@ -4239,8 +4258,9 @@ def _recipe_have_map(recipe_id: int, db: Session) -> dict[int, bool] | None:
     pending = [s.id for s in _shop_window_sessions(db) if s.shopped_at is None and s.id is not None]
     out: dict[int, bool] = {}
     if any(s.shopped_at is None for s in mine):
-        checked = _shop_checked_keys(db)
-        for it in _aggregate_for_sessions(pending, db):
+        pend_items = _aggregate_for_sessions(pending, db)
+        checked = _shop_checked_keys(db, pend_items, [s for s in _shop_window_sessions(db) if s.shopped_at is None])
+        for it in pend_items:
             for src in it.sources:
                 if src.recipe_id == recipe_id and src.ingredient_id is not None:
                     out[src.ingredient_id] = f"{it.canonical_name}|{it.unit}" in checked
@@ -4299,7 +4319,7 @@ def shop_page(db: Session = Depends(get_session), view: str = "") -> HTMLRespons
     # Household-shared check-off state for aggregated rows. Lets one
     # cook tick "carrots" and the other cook see the strike-through
     # after a refresh — the old localStorage stopgap was per-device.
-    checked_keys = _shop_checked_keys(db)
+    checked_keys = _shop_checked_keys(db, items, sessions)
 
     # Recipe chip row — what's contributing. Deduped by recipe_id with
     # a "×N" suffix when a recipe is planned more than once that week,
@@ -5074,13 +5094,10 @@ def shop_checks_list(db: Session = Depends(get_session)) -> dict:
     """Return the set of currently-checked item_keys for this week,
     so the page-poller can detect when the other cook ticked something
     off and trigger a silent reload."""
-    hh_id = _household_id(db)
-    keys = db.exec(
-        select(ShopCheck.item_key)
-        .where(ShopCheck.household_id == hh_id)
-        .where(ShopCheck.list_key == "week")
-    ).all()
-    return {"checked": list(keys)}
+    sessions = [s for s in _shop_window_sessions(db) if s.shopped_at is None]
+    ids = [s.id for s in sessions if s.id is not None]
+    items = _aggregate_for_sessions(ids, db) if ids else []
+    return {"checked": sorted(_shop_checked_keys(db, items, sessions))}
 
 
 def _current_week_sessions(db: Session) -> list[CookingSession]:

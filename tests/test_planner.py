@@ -608,3 +608,22 @@ def test_plan_page_placing_mode(client, session: Session, household: Household) 
     assert f"place={r.id}&amp;srv=26" in page or f"place={r.id}&srv=26" in page
     plain = client.get("/app/plan").text
     assert "Placing — tap a slot" not in plain and "data-meal='treat'" not in plain
+
+
+def test_tick_from_before_a_meal_was_planned_does_not_count(client, session: Session, household: Household) -> None:
+    # Ticked beef for last week's braise; planning it again must put beef back on the list.
+    from datetime import datetime as _dt
+    from mise.models import CookingSession, ShopCheck
+    a, b = _planned_two_recipes(session, household)
+    session.add(ShopCheck(household_id=household.id, list_key="week", item_key="milk|ea",
+                          checked_at=_dt(2020, 1, 1)))
+    session.commit()
+    assert "milk|ea" not in client.get("/app/shop/checks").json()["checked"]
+    assert "Still to buy: 2 of 2" in client.get(f"/app/recipe/{a.id}").text
+    # Ticked after planning -> counts.
+    for row in session.exec(select(ShopCheck)).all():
+        row.checked_at = _dt(2999, 1, 1)
+    session.commit()
+    assert client.get("/app/shop/checks").json()["checked"] == ["milk|ea"]
+    assert "Still to buy: 1 of 2" in client.get(f"/app/recipe/{a.id}").text
+    assert session.exec(select(CookingSession)).first() is not None
